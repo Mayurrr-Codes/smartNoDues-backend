@@ -13,6 +13,7 @@ import {
   generateCandidateStudentId,
 } from '../utils/studentCredentials.js';
 import { sendStudentRegistrationCredentialsEmail } from '../services/brevo-email.service.js';
+import { provisionPublishedFormsForStudent } from '../services/applicationService.js';
 import {
   extractStudentsFromFile,
   validateStudentRows,
@@ -135,6 +136,9 @@ const createStudentAndSendEmail = async ({
     createdBy: registeredBy._id,
     registrationSource: registrationType === 'BULK' ? 'HOD_BULK' : 'HOD_SINGLE',
   });
+
+  // Auto-enroll newly registered student in any active published No-Dues forms for their dept/sem
+  await provisionPublishedFormsForStudent(studentUser).catch(() => {});
 
   const emailResult = await sendStudentRegistrationCredentialsEmail({
     studentName: cleanName,

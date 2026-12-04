@@ -14,7 +14,12 @@ import { runWithOptionalTransaction } from '../config/db.js';
 import { ApiError } from '../utils/ApiError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { createNotification, notifyMany } from '../services/notificationService.js';
-import { logApprovalAction, recalculateApplicationProgress } from '../services/applicationService.js';
+import {
+  logApprovalAction,
+  recalculateApplicationProgress,
+  provisionPublishedFormsForStudent,
+  provisionApplicationForStudentAndTemplate,
+} from '../services/applicationService.js';
 import { buildCertificatePdf, getCertificatePdfPath } from '../services/certificateService.js';
 
 const generateApplicationNumber = (deptCode = 'GEN', semester = 1) => {
@@ -25,6 +30,7 @@ const generateApplicationNumber = (deptCode = 'GEN', semester = 1) => {
 
 export const getDashboard = asyncHandler(async (req, res) => {
   const student = req.user;
+  await provisionPublishedFormsForStudent(student);
 
   const [publishedForms, applications, certificates, unreadNotifications] = await Promise.all([
     NoDuesTemplate.find({
@@ -89,6 +95,7 @@ export const getDashboard = asyncHandler(async (req, res) => {
 
 export const getReleasedForms = asyncHandler(async (req, res) => {
   const student = req.user;
+  await provisionPublishedFormsForStudent(student);
   const forms = await NoDuesTemplate.find({
     status: 'PUBLISHED',
     department: student.department._id || student.department,
@@ -144,209 +151,36 @@ export const submitApplication = asyncHandler(async (req, res) => {
     );
   }
 
-  const duplicate = await NoDuesApplication.findOne({
+  const existing = await NoDuesApplication.findOne({
     student: student._id,
     template: template._id,
   });
-  if (duplicate) {
-    throw new ApiError(409, 'You have already submitted an application for this No-Dues form.');
+  if (existing) {
+    return res.status(200).json({
+      success: true,
+      alreadyAssigned: true,
+      message: 'No-Dues clearance tracker is already active for this form.',
+      application: existing,
+    });
   }
 
-  const now = new Date();
-  if (now > new Date(template.lastSubmissionDate)) {
-    throw new ApiError(400, 'The submission deadline for this No-Dues form has passed.');
-  }
-
-  // Build immutable snapshot of template at time of application
-  const formSnapshot = {
-    title: template.title,
-    version: template.version,
-    startDate: template.startDate,
-    lastSubmissionDate: template.lastSubmissionDate,
-    instructions: template.instructions,
-    eligibility: template.eligibility,
-    subjects: template.subjects.map((s) => ({
-      subjectName: s.subjectName,
-      subjectCode: s.subjectCode,
-      assignedTeacher: s.assignedTeacher,
-      assignedTeacherName: s.assignedTeacherName,
-      requirements: s.requirements,
-    })),
-    departmentClearances: template.departmentClearances.map((d) => ({
-      departmentName: d.departmentName,
-      assignedVerifier: d.assignedVerifier,
-      assignedVerifierName: d.assignedVerifierName,
-      requirements: d.requirements,
-    })),
-  };
-
-  const applicationNumber = generateApplicationNumber(
-    template.department.code,
-    template.semester
-  );
-
-  const createdApp = await runWithOptionalTransaction(async (session) => {
-    const [application] = await NoDuesApplication.create(
-      [
-        {
-          applicationNumber,
-          student: student._id,
-          template: template._id,
-          templateVersion: template.version,
-          formSnapshot,
-          department: template.department._id,
-          academicYear: template.academicYear,
-          semester: template.semester,
-          status: 'PENDING',
-          overallProgress: 0,
-          studentNote: studentNote || '',
-          submittedAt: new Date(),
-        },
-      ],
-      { session }
-    );
-
-    const clearancePayloads = [];
-
-    template.subjects.forEach((sub) => {
-      clearancePayloads.push({
-        application: application._id,
-        student: student._id,
-        template: template._id,
-        department: template.department._id,
-        academicYear: template.academicYear,
-        semester: template.semester,
-        category: 'SUBJECT',
-        subject: sub.subject || undefined,
-        subjectName: sub.subjectName,
-        subjectCode: sub.subjectCode,
-        verifier: sub.assignedTeacher,
-        status: 'PENDING',
-        requirements: sub.requirements.map((r) => ({
-          key: r.key,
-          label: r.label,
-          type: r.type || 'custom',
-          required: r.required,
-          requiresUpload: r.requiresUpload,
-          status: 'PENDING',
-        })),
-        history: [
-          {
-            action: 'SUBMITTED',
-            status: 'PENDING',
-            actor: student._id,
-            actorName: student.name,
-            remarks: 'Application submitted by student',
-            timestamp: new Date(),
-          },
-        ],
-      });
-    });
-
-    template.departmentClearances.forEach((deptClr) => {
-      clearancePayloads.push({
-        application: application._id,
-        student: student._id,
-        template: template._id,
-        department: template.department._id,
-        academicYear: template.academicYear,
-        semester: template.semester,
-        category: 'DEPARTMENT',
-        departmentName: deptClr.departmentName,
-        verifier: deptClr.assignedVerifier,
-        status: 'PENDING',
-        requirements: deptClr.requirements.map((r) => ({
-          key: r.key,
-          label: r.label,
-          type: r.type || 'custom',
-          required: r.required,
-          requiresUpload: r.requiresUpload,
-          status: 'PENDING',
-        })),
-        history: [
-          {
-            action: 'SUBMITTED',
-            status: 'PENDING',
-            actor: student._id,
-            actorName: student.name,
-            remarks: 'Application submitted by student',
-            timestamp: new Date(),
-          },
-        ],
-      });
-    });
-
-    if (clearancePayloads.length) {
-      await ClearanceItem.insertMany(clearancePayloads, { session });
-    }
-
-    await FeeVerification.create(
-      [
-        {
-          application: application._id,
-          student: student._id,
-          status: 'Under Verification',
-          amountDue: 0,
-          receiptNumber: receiptNumber || '',
-          remarks: receiptNumber
-            ? `Receipt ${receiptNumber} submitted for verification`
-            : 'Pending HOD fee verification',
-          history: [
-            {
-              status: 'Under Verification',
-              remarks: 'Initial fee verification created upon submission',
-              actor: student._id,
-              actorName: student.name,
-              timestamp: new Date(),
-            },
-          ],
-        },
-      ],
-      { session }
-    );
-
-    await logApprovalAction({
-      applicationId: application._id,
-      actor: student,
-      action: 'APPLICATION_SUBMITTED',
-      previousStatus: 'NOT_STARTED',
-      newStatus: 'PENDING',
-      remarks: `Submitted for ${template.title}`,
-      session,
-    });
-
-    return application;
-  });
-
-  // Notify all assigned subject teachers and department verifiers
-  const verifierIds = [
-    ...template.subjects.map((s) => s.assignedTeacher),
-    ...template.departmentClearances.map((d) => d.assignedVerifier),
-  ];
-
-  await notifyMany(verifierIds, () => ({
-    type: 'VERIFICATION_REQUEST',
-    title: 'New No-Dues Verification Request',
-    message: `${student.name} (${student.enrollmentNumber}) submitted a No-Dues application (${createdApp.applicationNumber}) requiring your clearance.`,
-    link: '/teacher/applications',
-  }));
-
-  await createNotification({
-    recipient: student._id,
-    type: 'APPLICATION_SUBMITTED',
-    title: 'No-Dues Application Submitted',
-    message: `Your No-Dues application ${createdApp.applicationNumber} has been submitted and sent to ${verifierIds.length} verifier(s).`,
-    link: `/student/applications/${createdApp._id}`,
+  const { application: createdApp } = await provisionApplicationForStudentAndTemplate({
+    template,
+    student,
+    actor: student,
+    studentNote: studentNote || 'Auto-assigned upon department No-Dues form release.',
+    receiptNumber: receiptNumber || '',
   });
 
   res.status(201).json({
     success: true,
-    message: 'No-Dues application submitted successfully.',
+    message: 'No-Dues clearance tracker activated.',
     application: createdApp,
   });
 });
 
 export const getApplications = asyncHandler(async (req, res) => {
+  await provisionPublishedFormsForStudent(req.user);
   const applications = await NoDuesApplication.find({ student: req.user._id })
     .populate('department', 'name code')
     .populate('certificate')

@@ -5,6 +5,7 @@ import {
   Department,
   Subject,
   CoordinatorAssignment,
+  NoDuesTemplate,
   NoDuesApplication,
   ClearanceItem,
   FeeVerification,
@@ -44,6 +45,11 @@ export const hodActionRemarkSchema = z.object({
 
 export const hodApproveSchema = z.object({
   remarks: z.string().max(500).optional(),
+});
+
+export const hodVerifyCloseFormSchema = z.object({
+  remarks: z.string().max(500).optional(),
+  forceClose: z.boolean().optional(),
 });
 
 export const getDashboard = asyncHandler(async (req, res) => {
@@ -974,4 +980,119 @@ export const getDepartmentsAndSubjects = asyncHandler(async (req, res) => {
   ]);
 
   res.json({ success: true, departments, subjects });
+});
+
+export const getHodForms = asyncHandler(async (req, res) => {
+  const { departmentId, status } = req.query;
+  const query = { status: { $in: ['PUBLISHED', 'COMPLETED'] } };
+  if (departmentId) query.department = departmentId;
+  if (status && status !== 'ALL') query.status = status;
+
+  const forms = await NoDuesTemplate.find(query)
+    .populate('department', 'name code')
+    .populate('createdBy', 'name email')
+    .populate('hodVerifiedBy', 'name email')
+    .sort({ publishedAt: -1, createdAt: -1 })
+    .lean();
+
+  const templateIds = forms.map((f) => f._id);
+  const appStats = templateIds.length
+    ? await NoDuesApplication.aggregate([
+        { $match: { template: { $in: templateIds } } },
+        {
+          $group: {
+            _id: '$template',
+            total: { $sum: 1 },
+            pending: { $sum: { $cond: [{ $eq: ['$status', 'PENDING'] }, 1, 0] } },
+            underReview: { $sum: { $cond: [{ $eq: ['$status', 'UNDER_REVIEW'] }, 1, 0] } },
+            readyForHod: { $sum: { $cond: [{ $eq: ['$status', 'READY_FOR_HOD'] }, 1, 0] } },
+            onHold: { $sum: { $cond: [{ $eq: ['$status', 'ON_HOLD'] }, 1, 0] } },
+            approved: { $sum: { $cond: [{ $eq: ['$status', 'APPROVED'] }, 1, 0] } },
+            rejected: { $sum: { $cond: [{ $eq: ['$status', 'REJECTED'] }, 1, 0] } },
+          },
+        },
+      ])
+    : [];
+
+  const statsMap = new Map(appStats.map((s) => [String(s._id), s]));
+
+  res.json({
+    success: true,
+    forms: forms.map((f) => ({
+      ...f,
+      stats: statsMap.get(String(f._id)) || {
+        total: 0,
+        pending: 0,
+        underReview: 0,
+        readyForHod: 0,
+        onHold: 0,
+        approved: 0,
+        rejected: 0,
+      },
+    })),
+  });
+});
+
+export const verifyAndCloseForm = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const { remarks, forceClose = false } = req.body || {};
+
+  const form = await NoDuesTemplate.findById(id).populate('department', 'name code');
+  if (!form) {
+    throw new ApiError(404, 'No-Dues form not found.');
+  }
+  if (form.status === 'COMPLETED') {
+    throw new ApiError(400, 'This No-Dues form has already been verified and closed by HOD.');
+  }
+  if (form.status !== 'PUBLISHED') {
+    throw new ApiError(400, `Only published No-Dues forms can be verified and closed (current status: ${form.status}).`);
+  }
+
+  const unresolvedCount = await NoDuesApplication.countDocuments({
+    template: form._id,
+    status: { $in: ['PENDING', 'UNDER_REVIEW', 'READY_FOR_HOD', 'ON_HOLD'] },
+  });
+
+  if (unresolvedCount > 0 && !forceClose) {
+    throw new ApiError(
+      400,
+      `${unresolvedCount} student application(s) are still pending or awaiting HOD decision. Review them first or select "Force Close with Remarks".`
+    );
+  }
+
+  if (forceClose && (!remarks || remarks.trim().length < 3)) {
+    throw new ApiError(400, 'Remarks (minimum 3 characters) are required when force-closing with pending applications.');
+  }
+
+  form.status = 'COMPLETED';
+  form.hodVerifiedBy = req.user._id;
+  form.hodVerifiedAt = new Date();
+  form.closedAt = new Date();
+  form.hodClosureRemarks =
+    remarks?.trim() || 'Verified and closed successfully by HOD.';
+  await form.save();
+
+  if (form.createdBy) {
+    await createNotification({
+      recipient: form.createdBy,
+      sender: req.user._id,
+      type: 'FORM_VERIFIED_CLOSED',
+      title: `No-Dues Form Verified & Closed: ${form.title}`,
+      message: `HOD (${req.user.name}) verified and closed "${form.title}" for ${form.department?.name || ''} Semester ${form.semester}.`,
+      link: '/coordinator/forms',
+      sendEmail: true,
+    });
+  }
+
+  const populated = await NoDuesTemplate.findById(form._id)
+    .populate('department', 'name code')
+    .populate('createdBy', 'name email')
+    .populate('hodVerifiedBy', 'name email')
+    .lean();
+
+  res.json({
+    success: true,
+    message: 'No-Dues form verified and closed successfully.',
+    form: populated,
+  });
 });

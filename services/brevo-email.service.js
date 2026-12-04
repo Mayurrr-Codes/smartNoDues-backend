@@ -227,16 +227,20 @@ export const sendBrevoTransactionalEmail = async ({
 };
 
 /**
- * Builds the individual Student Registration Credentials email and sends it via Brevo.
+ * Shared responsive HTML + plain-text credential email builder for Student & Teacher onboarding.
  * Never logs or exposes temporaryPassword.
  */
-export const sendStudentRegistrationCredentialsEmail = async ({
-  studentName,
-  studentId,
-  enrollmentNumber,
+const sendAccountCredentialsEmail = async ({
+  recipientName,
+  roleLabel,
+  headline,
+  introLine,
+  credentialRows,
   email,
   temporaryPassword,
   departmentName,
+  subject,
+  tags,
 }) => {
   const frontendUrl = env.frontendUrl || env.clientUrl || 'http://localhost:5173';
   const loginUrl = `${frontendUrl.replace(/\/+$/, '')}/login`;
@@ -244,17 +248,14 @@ export const sendStudentRegistrationCredentialsEmail = async ({
   const collegeCode = env.collegeCode ? ` (${env.collegeCode})` : '';
   const collegeAddress = env.collegeAddress || '';
 
-  const subject = 'Your College No-Dues Portal Student Account Has Been Created';
-
   const textContent = [
-    `Dear ${studentName},`,
+    `Dear ${recipientName},`,
     '',
-    'Welcome to the College No-Dues Management System!',
-    'Your student account has been successfully created by your college administration.',
+    introLine,
+    `Your ${roleLabel.toLowerCase()} account has been successfully created by your college administration.`,
     '',
     'YOUR LOGIN CREDENTIALS:',
-    `Student ID: ${studentId}`,
-    `Enrollment Number: ${enrollmentNumber}`,
+    ...credentialRows.map((r) => `${r.label}: ${r.value}`),
     `Registered Email: ${email}`,
     `Temporary Password: ${temporaryPassword}`,
     `Login Portal: ${loginUrl}`,
@@ -268,15 +269,23 @@ export const sendStudentRegistrationCredentialsEmail = async ({
     `${collegeName}${collegeCode}`,
   ].join('\n');
 
-  const safeName = escapeHtml(studentName);
-  const safeStudentId = escapeHtml(studentId);
-  const safeEnrollment = escapeHtml(enrollmentNumber);
+  const safeName = escapeHtml(recipientName);
   const safeEmail = escapeHtml(email);
   const safePassword = escapeHtml(temporaryPassword);
   const safeLoginUrl = escapeHtml(loginUrl);
   const safeCollegeName = escapeHtml(`${collegeName}${collegeCode}`);
   const safeCollegeAddress = escapeHtml(collegeAddress);
   const safeDept = escapeHtml(departmentName || '');
+
+  const rowsHtml = credentialRows
+    .map(
+      (r) => `
+                      <tr>
+                        <td style="padding:6px 0;color:#64748b;width:155px;">${escapeHtml(r.label)}:</td>
+                        <td style="padding:6px 0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:700;color:#0f172a;">${escapeHtml(r.value)}</td>
+                      </tr>`
+    )
+    .join('');
 
   const htmlContent = `<!DOCTYPE html>
 <html lang="en">
@@ -296,7 +305,7 @@ export const sendStudentRegistrationCredentialsEmail = async ({
                 ${safeCollegeName}
               </p>
               <h1 style="margin:8px 0 0;font-size:21px;line-height:1.3;font-weight:700;color:#ffffff;">
-                College No-Dues Portal — Student Account Created
+                ${escapeHtml(headline)}
               </h1>
               ${safeDept ? `<p style="margin:6px 0 0;font-size:13px;color:#e0e7ff;">Department: ${safeDept}</p>` : ''}
             </td>
@@ -307,7 +316,7 @@ export const sendStudentRegistrationCredentialsEmail = async ({
                 Dear <strong>${safeName}</strong>,
               </p>
               <p style="margin:0 0 16px;font-size:14px;line-height:1.65;color:#334155;">
-                Welcome to the College No-Dues Management System! Your student account has been successfully created by your college administration.
+                ${escapeHtml(introLine)} Your ${escapeHtml(roleLabel.toLowerCase())} account has been successfully created by your college administration.
               </p>
 
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;margin:20px 0;">
@@ -317,14 +326,7 @@ export const sendStudentRegistrationCredentialsEmail = async ({
                       Your Login Credentials
                     </p>
                     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size:13px;">
-                      <tr>
-                        <td style="padding:6px 0;color:#64748b;width:155px;">Student ID:</td>
-                        <td style="padding:6px 0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:700;color:#0f172a;">${safeStudentId}</td>
-                      </tr>
-                      <tr>
-                        <td style="padding:6px 0;color:#64748b;">Enrollment Number:</td>
-                        <td style="padding:6px 0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:700;color:#0f172a;">${safeEnrollment}</td>
-                      </tr>
+                      ${rowsHtml}
                       <tr>
                         <td style="padding:6px 0;color:#64748b;">Registered Email:</td>
                         <td style="padding:6px 0;font-weight:600;color:#0f172a;">${safeEmail}</td>
@@ -382,10 +384,58 @@ export const sendStudentRegistrationCredentialsEmail = async ({
 
   return sendBrevoTransactionalEmail({
     to: email,
-    toName: studentName,
+    toName: recipientName,
     subject,
     htmlContent,
     textContent,
-    tags: ['student-registration', 'credentials'],
+    tags,
   });
 };
+
+export const sendStudentRegistrationCredentialsEmail = async ({
+  studentName,
+  studentId,
+  enrollmentNumber,
+  email,
+  temporaryPassword,
+  departmentName,
+}) =>
+  sendAccountCredentialsEmail({
+    recipientName: studentName,
+    roleLabel: 'Student',
+    headline: 'College No-Dues Portal — Student Account Created',
+    introLine: 'Welcome to the College No-Dues Management System!',
+    credentialRows: [
+      { label: 'Student ID', value: studentId },
+      { label: 'Enrollment Number', value: enrollmentNumber },
+    ],
+    email,
+    temporaryPassword,
+    departmentName,
+    subject: 'Your College No-Dues Portal Student Account Has Been Created',
+    tags: ['student-registration', 'credentials'],
+  });
+
+export const sendTeacherRegistrationCredentialsEmail = async ({
+  teacherName,
+  employeeId,
+  designation,
+  email,
+  temporaryPassword,
+  departmentName,
+}) =>
+  sendAccountCredentialsEmail({
+    recipientName: teacherName,
+    roleLabel: 'Faculty / Teacher',
+    headline: 'College No-Dues Portal — Faculty Account Created',
+    introLine: 'Welcome to the College No-Dues Management System!',
+    credentialRows: [
+      { label: 'Employee ID', value: employeeId },
+      ...(designation ? [{ label: 'Designation', value: designation }] : []),
+    ],
+    email,
+    temporaryPassword,
+    departmentName,
+    subject: 'Your College No-Dues Portal Faculty Account Has Been Created',
+    tags: ['teacher-registration', 'credentials'],
+  });

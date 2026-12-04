@@ -6,6 +6,7 @@ import { createNotification } from '../services/notificationService.js';
 import {
   recalculateApplicationProgress,
   logApprovalAction,
+  syncPublishedTemplatesForTeacher,
 } from '../services/applicationService.js';
 
 export const teacherApproveSchema = z.object({
@@ -37,18 +38,26 @@ export const teacherRejectSchema = z.object({
 export const getAssignments = asyncHandler(async (req, res) => {
   const teacherId = req.user._id;
 
-  const [items, activeTemplates] = await Promise.all([
+  // Ensure any published form assigned to this teacher has provisioned student clearances
+  await syncPublishedTemplatesForTeacher(teacherId);
+
+  const [items, assignedTemplates] = await Promise.all([
     ClearanceItem.find({ verifier: teacherId })
       .populate('department', 'name code')
+      .populate('student', 'name enrollmentNumber semester')
+      .populate('application', 'applicationNumber status')
+      .sort({ updatedAt: -1 })
       .lean(),
     NoDuesTemplate.find({
-      status: 'PUBLISHED',
+      status: { $in: ['PUBLISHED', 'DRAFT', 'COMPLETED'] },
       $or: [
         { 'subjects.assignedTeacher': teacherId },
         { 'departmentClearances.assignedVerifier': teacherId },
       ],
     })
       .populate('department', 'name code')
+      .populate('createdBy', 'name email')
+      .sort({ publishedAt: -1, createdAt: -1 })
       .lean(),
   ]);
 
@@ -60,45 +69,92 @@ export const getAssignments = asyncHandler(async (req, res) => {
     rejected: items.filter((i) => i.status === 'REJECTED').length,
   };
 
-  // Extract assigned subject/department scopes
+  // Group student clearance counts per template
+  const itemsByTemplate = new Map();
+  items.forEach((it) => {
+    const key = String(it.template);
+    if (!itemsByTemplate.has(key)) itemsByTemplate.set(key, []);
+    itemsByTemplate.get(key).push(it);
+  });
+
+  // Extract assigned forms & individual subject/department scopes
+  const assignedForms = [];
   const assignedScopes = [];
-  activeTemplates.forEach((tpl) => {
-    tpl.subjects.forEach((sub) => {
+
+  assignedTemplates.forEach((tpl) => {
+    const tplItems = itemsByTemplate.get(String(tpl._id)) || [];
+    const formScopes = [];
+
+    (tpl.subjects || []).forEach((sub) => {
       if (String(sub.assignedTeacher) === String(teacherId)) {
-        assignedScopes.push({
+        const scopeObj = {
           templateId: tpl._id,
           formTitle: tpl.title,
+          formStatus: tpl.status,
           department: tpl.department,
           academicYear: tpl.academicYear,
           semester: tpl.semester,
           category: 'SUBJECT',
           name: sub.subjectName,
           code: sub.subjectCode,
-          requirementsCount: sub.requirements.length,
-        });
+          requirementsCount: sub.requirements?.length || 0,
+        };
+        assignedScopes.push(scopeObj);
+        formScopes.push(scopeObj);
       }
     });
-    tpl.departmentClearances.forEach((deptClr) => {
+
+    (tpl.departmentClearances || []).forEach((deptClr) => {
       if (String(deptClr.assignedVerifier) === String(teacherId)) {
-        assignedScopes.push({
+        const scopeObj = {
           templateId: tpl._id,
           formTitle: tpl.title,
+          formStatus: tpl.status,
           department: tpl.department,
           academicYear: tpl.academicYear,
           semester: tpl.semester,
           category: 'DEPARTMENT',
           name: deptClr.departmentName,
           code: 'DEPT',
-          requirementsCount: deptClr.requirements.length,
-        });
+          requirementsCount: deptClr.requirements?.length || 0,
+        };
+        assignedScopes.push(scopeObj);
+        formScopes.push(scopeObj);
       }
     });
+
+    assignedForms.push({
+      _id: tpl._id,
+      title: tpl.title,
+      status: tpl.status,
+      department: tpl.department,
+      academicYear: tpl.academicYear,
+      semester: tpl.semester,
+      startDate: tpl.startDate,
+      lastSubmissionDate: tpl.lastSubmissionDate,
+      publishedAt: tpl.publishedAt,
+      createdBy: tpl.createdBy,
+      assignedScopes: formScopes,
+      taskStats: {
+        total: tplItems.length,
+        pending: tplItems.filter((i) => ['PENDING', 'NOT_STARTED'].includes(i.status)).length,
+        underReview: tplItems.filter((i) => i.status === 'UNDER_REVIEW').length,
+        approved: tplItems.filter((i) => i.status === 'APPROVED').length,
+        rejected: tplItems.filter((i) => i.status === 'REJECTED').length,
+      },
+    });
   });
+
+  const recentPendingItems = items
+    .filter((i) => ['PENDING', 'NOT_STARTED', 'UNDER_REVIEW'].includes(i.status))
+    .slice(0, 8);
 
   res.json({
     success: true,
     stats,
+    assignedForms,
     assignedScopes,
+    recentPendingItems,
     isCoordinator: req.user.isCoordinator,
     coordinatorAssignments: req.user.coordinatorAssignments,
   });
@@ -106,16 +162,20 @@ export const getAssignments = asyncHandler(async (req, res) => {
 
 export const getApplications = asyncHandler(async (req, res) => {
   const teacherId = req.user._id;
-  const { status, category, semester, search, page = 1, limit = 20 } = req.query;
+  await syncPublishedTemplatesForTeacher(teacherId);
+
+  const { status, category, semester, templateId, search, page = 1, limit = 20 } = req.query;
 
   const query = { verifier: teacherId };
   if (status && status !== 'ALL') query.status = status;
   if (category && category !== 'ALL') query.category = category;
   if (semester) query.semester = Number(semester);
+  if (templateId) query.template = templateId;
 
   let items = await ClearanceItem.find(query)
     .populate('student', 'name email enrollmentNumber semester phone')
     .populate('department', 'name code')
+    .populate('template', 'title status lastSubmissionDate')
     .populate('application', 'applicationNumber status overallProgress submittedAt')
     .sort({ updatedAt: -1 })
     .lean();

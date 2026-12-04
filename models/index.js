@@ -10,4 +10,5 @@ export { Notification } from './Notification.js';
 export { ApprovalLog } from './ApprovalLog.js';
 export { Certificate } from './Certificate.js';
 export { StudentRegistrationLog } from './StudentRegistrationLog.js';
+export { TeacherRegistrationLog } from './TeacherRegistrationLog.js';
 export { BulkRegistrationBatch } from './BulkRegistrationBatch.js';

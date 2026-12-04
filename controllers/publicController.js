@@ -1,4 +1,4 @@
-import { Certificate, StudentRegistrationLog } from '../models/index.js';
+import { Certificate, StudentRegistrationLog, TeacherRegistrationLog } from '../models/index.js';
 import { env } from '../config/env.js';
 import { ApiError } from '../utils/ApiError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
@@ -70,10 +70,14 @@ export const handleBrevoWebhook = asyncHandler(async (req, res) => {
 
     let logDoc = null;
     if (messageId) {
-      logDoc = await StudentRegistrationLog.findOne({ brevoMessageId: messageId });
+      logDoc =
+        (await StudentRegistrationLog.findOne({ brevoMessageId: messageId })) ||
+        (await TeacherRegistrationLog.findOne({ brevoMessageId: messageId }));
     }
     if (!logDoc && email) {
-      logDoc = await StudentRegistrationLog.findOne({ email }).sort({ createdAt: -1 });
+      logDoc =
+        (await StudentRegistrationLog.findOne({ email }).sort({ createdAt: -1 })) ||
+        (await TeacherRegistrationLog.findOne({ email }).sort({ createdAt: -1 }));
     }
     if (!logDoc) continue;
 

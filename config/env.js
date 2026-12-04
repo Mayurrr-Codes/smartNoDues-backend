@@ -19,6 +19,10 @@ export const env = {
   jwtRefreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
   frontendUrl: process.env.FRONTEND_URL || process.env.CLIENT_URL || 'http://localhost:5173',
+  corsOrigins: (process.env.CORS_ORIGINS || process.env.CLIENT_URL || 'http://localhost:5173')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean),
   publicVerifyBaseUrl: process.env.PUBLIC_VERIFY_BASE_URL || 'http://localhost:5173/verify',
   cookieSecure: process.env.COOKIE_SECURE === 'true',
   cookieSameSite: process.env.COOKIE_SAME_SITE || 'lax',
@@ -38,4 +42,28 @@ export const env = {
   collegeAddress:
     process.env.COLLEGE_ADDRESS || '120 Academic Boulevard, Tech City - 400001',
   collegeCode: process.env.COLLEGE_CODE || 'AIET',
+};
+
+const LOCALHOST_DEV_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
+
+export const isOriginAllowed = (origin) => {
+  if (!origin) return true; // Non-browser / curl / server-to-server requests
+  const normalized = origin.trim().replace(/\/+$/, '');
+  if (env.corsOrigins.includes(normalized)) return true;
+  if (env.frontendUrl && env.frontendUrl.trim().replace(/\/+$/, '') === normalized) {
+    return true;
+  }
+  if (env.nodeEnv !== 'production' && LOCALHOST_DEV_RE.test(normalized)) {
+    return true;
+  }
+  return false;
+};
+
+export const corsOriginHandler = (origin, callback) => {
+  if (isOriginAllowed(origin)) {
+    return callback(null, true);
+  }
+  const err = new Error(`CORS policy blocked origin: ${origin}`);
+  err.statusCode = 403;
+  return callback(err);
 };

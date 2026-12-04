@@ -15,10 +15,31 @@ export const sanitizeText = (value) =>
     .replace(/\s+/g, ' ')
     .trim();
 
-const normalizeHeaderKey = (value) =>
+export const normalizeHeaderKey = (value) =>
   sanitizeText(value)
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
+
+export const readSpreadsheetMatrix = (buffer) => {
+  const workbook = XLSX.read(buffer, { type: 'buffer', raw: false });
+  const firstSheetName = workbook.SheetNames[0];
+  if (!firstSheetName) {
+    throw new ApiError(400, 'Uploaded spreadsheet contains no worksheets.');
+  }
+
+  const sheet = workbook.Sheets[firstSheetName];
+  const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+
+  const nonEmptyRows = matrix
+    .map((row, idx) => ({ row: Array.isArray(row) ? row : [], rowNumber: idx + 1 }))
+    .filter(({ row }) => row.some((cell) => sanitizeText(cell) !== ''));
+
+  if (!nonEmptyRows.length) {
+    throw new ApiError(400, 'Uploaded file is empty.');
+  }
+
+  return nonEmptyRows;
+};
 
 const NAME_KEYS = new Set([
   'studentname',
@@ -59,22 +80,7 @@ const classifyHeaderColumn = (headerVal) => {
  * Extracts raw { name, enrollmentNumber, email, rowNumber } records from .xlsx, .xls, or .csv buffer.
  */
 const parseSpreadsheetBuffer = (buffer) => {
-  const workbook = XLSX.read(buffer, { type: 'buffer', raw: false });
-  const firstSheetName = workbook.SheetNames[0];
-  if (!firstSheetName) {
-    throw new ApiError(400, 'Uploaded spreadsheet contains no worksheets.');
-  }
-
-  const sheet = workbook.Sheets[firstSheetName];
-  const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
-
-  const nonEmptyRows = matrix
-    .map((row, idx) => ({ row: Array.isArray(row) ? row : [], rowNumber: idx + 1 }))
-    .filter(({ row }) => row.some((cell) => sanitizeText(cell) !== ''));
-
-  if (!nonEmptyRows.length) {
-    throw new ApiError(400, 'Uploaded file is empty.');
-  }
+  const nonEmptyRows = readSpreadsheetMatrix(buffer);
 
   // Locate header row within first 5 non-empty rows
   let headerIdx = -1;
@@ -132,7 +138,7 @@ const parseSpreadsheetBuffer = (buffer) => {
  * Groups PDF.js text items into horizontal lines using Y-coordinate clustering,
  * then parses table columns or inline student records.
  */
-const parsePdfBuffer = async (buffer) => {
+export const extractPdfLines = async (buffer) => {
   const uint8 = new Uint8Array(buffer);
   const loadingTask = pdfjsLib.getDocument({
     data: uint8,
@@ -170,7 +176,6 @@ const parsePdfBuffer = async (buffer) => {
     rows.sort((a, b) => b.y - a.y);
     for (const r of rows) {
       r.cells.sort((a, b) => a.x - b.x);
-      // Merge cells that sit very close horizontally into a single column cell
       const mergedCells = [];
       for (const cell of r.cells) {
         const clean = sanitizeText(cell.text);
@@ -199,6 +204,12 @@ const parsePdfBuffer = async (buffer) => {
       'Scanned or image-only PDF detected (no selectable text found). OCR is not available for scanned image PDFs; please upload an Excel (.xlsx/.xls), CSV (.csv), or text-based PDF file.'
     );
   }
+
+  return allLines;
+};
+
+const parsePdfBuffer = async (buffer) => {
+  const allLines = await extractPdfLines(buffer);
 
   const extracted = [];
   let rowCounter = 1;

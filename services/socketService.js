@@ -1,6 +1,6 @@
 import { Server } from 'socket.io';
 import cookie from 'cookie';
-import { env } from '../config/env.js';
+import { corsOriginHandler } from '../config/env.js';
 import { verifyAccessToken } from '../utils/jwt.js';
 
 let ioInstance = null;
@@ -22,7 +22,7 @@ function parseCookies(cookieHeader = '') {
 export const initSocket = (httpServer) => {
   ioInstance = new Server(httpServer, {
     cors: {
-      origin: env.clientUrl,
+      origin: corsOriginHandler,
       credentials: true,
     },
   });

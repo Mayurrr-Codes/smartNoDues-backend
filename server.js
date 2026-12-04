@@ -3,7 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
-import { env } from './config/env.js';
+import { env, corsOriginHandler } from './config/env.js';
 import { connectDB } from './config/db.js';
 import { initBrevo, isBrevoDemoKey } from './config/brevo.js';
 import { initSocket } from './services/socketService.js';
@@ -29,7 +29,7 @@ app.use(
 );
 app.use(
   cors({
-    origin: env.clientUrl,
+    origin: corsOriginHandler,
     credentials: true,
   })
 );

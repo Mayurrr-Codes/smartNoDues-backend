@@ -29,6 +29,12 @@ const bulkRegistrationBatchSchema = new mongoose.Schema(
       unique: true,
       index: true,
     },
+    targetRole: {
+      type: String,
+      enum: ['STUDENT', 'TEACHER'],
+      default: 'STUDENT',
+      index: true,
+    },
     uploadedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

@@ -119,7 +119,7 @@ const noDuesTemplateSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['DRAFT', 'PUBLISHED', 'ARCHIVED', 'SUPERSEDED'],
+      enum: ['DRAFT', 'PUBLISHED', 'COMPLETED', 'ARCHIVED', 'SUPERSEDED'],
       default: 'DRAFT',
     },
     version: {
@@ -127,6 +127,20 @@ const noDuesTemplateSchema = new mongoose.Schema(
       default: 1,
     },
     publishedAt: {
+      type: Date,
+    },
+    hodVerifiedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+    },
+    hodVerifiedAt: {
+      type: Date,
+    },
+    hodClosureRemarks: {
+      type: String,
+      trim: true,
+    },
+    closedAt: {
       type: Date,
     },
     archivedAt: {

@@ -15,11 +15,14 @@ import {
   rejectApplication,
   getReports,
   getDepartmentsAndSubjects,
+  getHodForms,
+  verifyAndCloseForm,
   assignCoordinatorSchema,
   updateCoordinatorSchema,
   feeVerificationSchema,
   hodActionRemarkSchema,
   hodApproveSchema,
+  hodVerifyCloseFormSchema,
 } from '../controllers/hodController.js';
 import {
   parseBulkUpload,
@@ -36,6 +39,21 @@ import {
   bulkRegisterSchema,
   credentialActionSchema,
 } from '../controllers/hodStudentController.js';
+import {
+  parseTeacherBulkUpload,
+  validateTeacherPreview,
+  registerSingleTeacher,
+  registerBulkTeachers,
+  getTeacherRegistrationHistory,
+  getTeacherRegistrationSummary,
+  resendTeacherCredentials,
+  resetTeacherTemporaryPassword,
+  exportTeacherBulkBatchReport,
+  singleTeacherSchema,
+  validateTeacherPreviewSchema,
+  bulkTeacherRegisterSchema,
+  teacherCredentialActionSchema,
+} from '../controllers/hodTeacherController.js';
 import { authenticate, authorizeRoles } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import { studentImportUploadMiddleware } from '../middleware/upload.js';
@@ -73,6 +91,8 @@ router.put(
 router.post('/applications/:id/approve', validateBody(hodApproveSchema), approveApplication);
 router.post('/applications/:id/hold', validateBody(hodActionRemarkSchema), holdApplication);
 router.post('/applications/:id/reject', validateBody(hodActionRemarkSchema), rejectApplication);
+router.get('/forms', getHodForms);
+router.post('/forms/:id/verify-close', validateBody(hodVerifyCloseFormSchema), verifyAndCloseForm);
 router.get('/reports', getReports);
 
 // Student Registration Management & Brevo Credential Delivery
@@ -115,5 +135,46 @@ router.post(
   resetTemporaryPassword
 );
 router.get('/students/reports/:batchId/export', exportBulkBatchReport);
+
+// Teacher Registration Management & Brevo Credential Delivery
+router.post(
+  '/teachers/parse-upload',
+  studentRegistrationLimiter,
+  studentImportUploadMiddleware.single('file'),
+  parseTeacherBulkUpload
+);
+router.post(
+  '/teachers/validate-preview',
+  studentRegistrationLimiter,
+  validateBody(validateTeacherPreviewSchema),
+  validateTeacherPreview
+);
+router.post(
+  '/teachers/register-single',
+  studentRegistrationLimiter,
+  validateBody(singleTeacherSchema),
+  registerSingleTeacher
+);
+router.post(
+  '/teachers/register-bulk',
+  studentRegistrationLimiter,
+  validateBody(bulkTeacherRegisterSchema),
+  registerBulkTeachers
+);
+router.get('/teachers/registration-history', getTeacherRegistrationHistory);
+router.get('/teachers/registration-summary', getTeacherRegistrationSummary);
+router.post(
+  '/teachers/resend-credentials',
+  studentRegistrationLimiter,
+  validateBody(teacherCredentialActionSchema),
+  resendTeacherCredentials
+);
+router.post(
+  '/teachers/reset-temporary-password',
+  studentRegistrationLimiter,
+  validateBody(teacherCredentialActionSchema),
+  resetTeacherTemporaryPassword
+);
+router.get('/teachers/reports/:batchId/export', exportTeacherBulkBatchReport);
 
 export default router;

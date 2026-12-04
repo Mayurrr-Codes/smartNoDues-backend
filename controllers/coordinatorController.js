@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { z } from 'zod';
 import {
   User,
@@ -11,6 +12,7 @@ import {
 import { ApiError } from '../utils/ApiError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { createNotification, notifyMany } from '../services/notificationService.js';
+import { provisionApplicationsForReleasedTemplate } from '../services/applicationService.js';
 
 const requirementInputSchema = z.object({
   key: z.string().min(1),
@@ -170,7 +172,7 @@ export const getFormResources = asyncHandler(async (req, res) => {
   const assignedDeptIds = [...new Set(assignments.map((a) => String(a.department._id || a.department)))];
   const targetDeptId = departmentId || assignedDeptIds[0];
 
-  const [teachers, allFaculty, subjects, departments] = await Promise.all([
+  const [teachers, allFaculty, subjects, departments, studentCounts] = await Promise.all([
     User.find({
       role: 'TEACHER',
       isActive: true,
@@ -194,7 +196,28 @@ export const getFormResources = asyncHandler(async (req, res) => {
       .sort({ semester: 1, name: 1 })
       .lean(),
     Department.find({ _id: { $in: assignedDeptIds }, isActive: true }).lean(),
+    targetDeptId
+      ? User.aggregate([
+          {
+            $match: {
+              role: 'STUDENT',
+              isActive: true,
+              department: new mongoose.Types.ObjectId(targetDeptId),
+            },
+          },
+          { $group: { _id: '$semester', count: { $sum: 1 } } },
+        ])
+      : [],
   ]);
+
+  const studentCountsBySemester = {};
+  let totalDeptStudents = 0;
+  for (const row of studentCounts) {
+    if (row._id) {
+      studentCountsBySemester[row._id] = row.count;
+    }
+    totalDeptStudents += row.count;
+  }
 
   res.json({
     success: true,
@@ -203,6 +226,8 @@ export const getFormResources = asyncHandler(async (req, res) => {
     teachers,
     verifiers: allFaculty,
     subjects,
+    studentCountsBySemester,
+    totalDeptStudents,
   });
 });
 
@@ -496,36 +521,68 @@ export const releaseForm = asyncHandler(async (req, res) => {
   form.publishedAt = new Date();
   await form.save();
 
-  const eligibleSemesters = form.eligibility?.semesters?.length
-    ? form.eligibility.semesters
-    : [form.semester];
+  // Auto-provision No-Dues applications & clearance items for all eligible students in this department/semester
+  const { eligibleStudents, createdApps, newlyProvisionedCount } =
+    await provisionApplicationsForReleasedTemplate(form, req.user);
 
-  const eligibleStudents = await User.find({
-    role: 'STUDENT',
-    isActive: true,
-    department: form.department._id,
-    semester: { $in: eligibleSemesters },
-  })
-    .select('_id')
-    .lean();
+  const appByStudentMap = new Map(
+    createdApps.map(({ student, application }) => [String(student._id), application])
+  );
 
-  await notifyMany(
-    eligibleStudents.map((s) => s._id),
-    () => ({
-      type: 'FORM_RELEASED',
-      title: `New No-Dues Form Released: ${form.title}`,
-      message: `Coordinator released "${form.title}" for ${form.department.name} Semester ${form.semester} (${form.academicYear}). Submit before ${new Date(
-        form.lastSubmissionDate
-      ).toLocaleDateString()}.`,
-      link: '/student/forms',
-      sendEmail: true,
+  // Notify every eligible student in the department/semester directly to their clearance tracker
+  await Promise.all(
+    eligibleStudents.map((s) => {
+      const app = appByStudentMap.get(String(s._id));
+      return createNotification({
+        recipient: s._id,
+        sender: req.user._id,
+        type: 'FORM_RELEASED',
+        title: `No-Dues Form Released: ${form.title}`,
+        message: `Your department coordinator released "${form.title}" for ${form.department.name} Semester ${form.semester} (${form.academicYear}). Your No-Dues clearance tracker is now active—complete requirements before ${new Date(
+          form.lastSubmissionDate
+        ).toLocaleDateString()}.`,
+        link: app ? `/student/applications/${app._id}` : '/student/applications',
+        sendEmail: true,
+      });
     })
   );
 
+  // Notify every assigned subject teacher & department verifier so they immediately see assigned work
+  const assignedVerifierIds = [
+    ...new Set(
+      [
+        ...(form.subjects || []).map((s) => String(s.assignedTeacher)),
+        ...(form.departmentClearances || []).map((d) => String(d.assignedVerifier)),
+      ].filter(Boolean)
+    ),
+  ];
+
+  await notifyMany(assignedVerifierIds, (verifierId) => {
+    const teacherSubjects = (form.subjects || [])
+      .filter((s) => String(s.assignedTeacher) === verifierId)
+      .map((s) => `${s.subjectName} (${s.subjectCode})`);
+    const teacherDepts = (form.departmentClearances || [])
+      .filter((d) => String(d.assignedVerifier) === verifierId)
+      .map((d) => d.departmentName);
+    const scopeSummary = [...teacherSubjects, ...teacherDepts].join(', ');
+
+    return {
+      sender: req.user._id,
+      type: 'FORM_ASSIGNED',
+      title: `No-Dues Form Assigned: ${form.title}`,
+      message: `You have been assigned to verify [${scopeSummary}] for ${form.department.name} Semester ${form.semester} (${eligibleStudents.length} student(s)).`,
+      link: '/teacher/applications',
+      sendEmail: true,
+    };
+  });
+
   res.json({
     success: true,
-    message: `Form released to ${eligibleStudents.length} eligible student(s).`,
+    message: `Form released to ${eligibleStudents.length} student(s) (${newlyProvisionedCount} clearance tracker(s) auto-created) and ${assignedVerifierIds.length} teacher(s)/verifier(s) notified.`,
     form,
+    provisionedCount: newlyProvisionedCount,
+    notifiedStudents: eligibleStudents.length,
+    notifiedVerifiers: assignedVerifierIds.length,
   });
 });
 
@@ -543,11 +600,18 @@ export const archiveForm = asyncHandler(async (req, res) => {
     throw new ApiError(403, 'Not authorized to archive this form.');
   }
 
+  if (form.status !== 'DRAFT') {
+    throw new ApiError(
+      403,
+      'Only unpublished draft forms can be archived by a coordinator. Published No-Dues forms must be verified and closed by the HOD.'
+    );
+  }
+
   form.status = 'ARCHIVED';
   form.archivedAt = new Date();
   await form.save();
 
-  res.json({ success: true, message: 'Form archived successfully.', form });
+  res.json({ success: true, message: 'Draft form archived successfully.', form });
 });
 
 export const getStudentsMonitoring = asyncHandler(async (req, res) => {
@@ -565,10 +629,33 @@ export const getStudentsMonitoring = asyncHandler(async (req, res) => {
     return res.json({ success: true, students: [] });
   }
 
-  const studentScopeFilter = targetScopes.map((a) => ({
-    department: a.department._id || a.department,
-    semester: a.semester,
-  }));
+  const scopeTemplates = await NoDuesTemplate.find({
+    status: { $in: ['PUBLISHED', 'COMPLETED'] },
+    $or: targetScopes.map((a) => ({
+      department: a.department._id || a.department,
+      academicYear: a.academicYear,
+      semester: a.semester,
+    })),
+  })
+    .select('_id department eligibility semester academicYear')
+    .lean();
+
+  const studentScopeFilter = [];
+  targetScopes.forEach((a) => {
+    studentScopeFilter.push({
+      department: a.department._id || a.department,
+      semester: a.semester,
+    });
+  });
+  scopeTemplates.forEach((tpl) => {
+    const eligSems = tpl.eligibility?.semesters?.length
+      ? tpl.eligibility.semesters
+      : [tpl.semester];
+    studentScopeFilter.push({
+      department: tpl.department,
+      semester: { $in: eligSems },
+    });
+  });
 
   const studentQuery = {
     role: 'STUDENT',
@@ -592,15 +679,20 @@ export const getStudentsMonitoring = asyncHandler(async (req, res) => {
     .sort({ semester: 1, enrollmentNumber: 1 })
     .lean();
 
+  const templateIds = scopeTemplates.map((t) => t._id);
   const apps = await NoDuesApplication.find({
     student: { $in: students.map((s) => s._id) },
-    $or: targetScopes.map((a) => ({
-      department: a.department._id || a.department,
-      academicYear: a.academicYear,
-      semester: a.semester,
-    })),
+    $or: [
+      ...(templateIds.length ? [{ template: { $in: templateIds } }] : []),
+      ...targetScopes.map((a) => ({
+        department: a.department._id || a.department,
+        academicYear: a.academicYear,
+        semester: a.semester,
+      })),
+    ],
   })
     .populate('certificate', 'certificateId')
+    .sort({ createdAt: -1 })
     .lean();
 
   const appByStudent = new Map(apps.map((a) => [String(a.student), a]));
