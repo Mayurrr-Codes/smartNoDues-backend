@@ -16,19 +16,31 @@ import { validateBody } from '../middleware/validate.js';
 
 const router = express.Router();
 
-const authLimiter = rateLimit({
+const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 40,
+  max: 25,
+  skipSuccessfulRequests: true,
   standardHeaders: true,
   legacyHeaders: false,
   message: {
     success: false,
-    message: 'Too many authentication attempts. Please try again later.',
+    message: 'Too many failed login attempts. Please try again after 15 minutes.',
   },
 });
 
-router.post('/login', authLimiter, validateBody(loginSchema), login);
-router.post('/refresh', authLimiter, refresh);
+const refreshLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many session refresh requests. Please try again shortly.',
+  },
+});
+
+router.post('/login', loginLimiter, validateBody(loginSchema), login);
+router.post('/refresh', refreshLimiter, refresh);
 router.post('/logout', logout);
 router.get('/me', authenticate, me);
 router.put('/preferences', authenticate, updatePreferences);
