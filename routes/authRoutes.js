@@ -7,8 +7,10 @@ import {
   me,
   updatePreferences,
   listDepartmentsPublic,
+  registerHod,
   changePassword,
   loginSchema,
+  registerHodSchema,
   changePasswordSchema,
 } from '../controllers/authController.js';
 import { authenticate } from '../middleware/auth.js';
@@ -40,6 +42,7 @@ const refreshLimiter = rateLimit({
 });
 
 router.post('/login', loginLimiter, validateBody(loginSchema), login);
+router.post('/register-hod', loginLimiter, validateBody(registerHodSchema), registerHod);
 router.post('/refresh', refreshLimiter, refresh);
 router.post('/logout', logout);
 router.get('/me', authenticate, me);

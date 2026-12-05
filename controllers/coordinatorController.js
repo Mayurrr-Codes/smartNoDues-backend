@@ -253,13 +253,27 @@ const hydrateTemplateAssignees = async (subjects, departmentClearances) => {
     };
   });
 
-  const enrichedDeptClearances = departmentClearances.map((d) => {
+  const accountsOnlyClearances = (departmentClearances || []).filter(
+    (d) => String(d.departmentName || '').trim().toLowerCase() === 'accounts'
+  );
+  if ((departmentClearances || []).length > accountsOnlyClearances.length) {
+    throw new ApiError(
+      400,
+      'Only the "Accounts" unit is permitted in Department Clearances (HOD-only).'
+    );
+  }
+
+  const enrichedDeptClearances = accountsOnlyClearances.map((d) => {
     const verifier = userMap.get(String(d.assignedVerifier));
     if (!verifier) {
       throw new ApiError(400, `Assigned verifier not found for "${d.departmentName}".`);
     }
+    if (verifier.role !== 'HOD') {
+      throw new ApiError(400, 'Accounts clearance can only be assigned to an HOD.');
+    }
     return {
       ...d,
+      departmentName: 'Accounts',
       assignedVerifierName: verifier.name,
     };
   });

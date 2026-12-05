@@ -20,6 +20,14 @@ export const changePasswordSchema = z.object({
   newPassword: z.string().min(12, 'New password must be at least 12 characters'),
 });
 
+export const registerHodSchema = z.object({
+  name: z.string().trim().min(2, 'Full name must be at least 2 characters').max(120),
+  email: z.string().trim().email('Please provide a valid institutional email'),
+  password: z.string().min(6, 'Password must be at least 6 characters'),
+  departmentId: z.string().min(1, 'Please select a department'),
+  employeeId: z.string().trim().max(40).optional(),
+});
+
 const buildUserResponse = async (userDoc) => {
   const userObj = userDoc.toObject ? userDoc.toObject() : { ...userDoc };
   delete userObj.password;
@@ -170,6 +178,52 @@ export const updatePreferences = asyncHandler(async (req, res) => {
 export const listDepartmentsPublic = asyncHandler(async (_req, res) => {
   const departments = await Department.find({ isActive: true }).sort({ name: 1 }).lean();
   res.json({ success: true, departments });
+});
+
+export const registerHod = asyncHandler(async (req, res) => {
+  const { name, email, password, departmentId, employeeId } = req.body;
+  const normalizedEmail = email.toLowerCase().trim();
+
+  const existing = await User.findOne({ email: normalizedEmail }).lean();
+  if (existing) {
+    throw new ApiError(409, 'An account with this email already exists.');
+  }
+
+  const department = await Department.findById(departmentId).lean();
+  if (!department || !department.isActive) {
+    throw new ApiError(404, 'Selected department was not found.');
+  }
+
+  const hod = await User.create({
+    name: name.trim(),
+    email: normalizedEmail,
+    password,
+    role: 'HOD',
+    department: department._id,
+    employeeId: employeeId?.trim() || undefined,
+    mustChangePassword: false,
+    isActive: true,
+  });
+
+  const payload = { sub: String(hod._id), role: hod.role };
+  const accessToken = signAccessToken(payload);
+  const refreshToken = signRefreshToken(payload);
+  hod.refreshToken = refreshToken;
+  await hod.save();
+
+  res.cookie('accessToken', accessToken, getCookieOptions(15 * 60 * 1000));
+  res.cookie('refreshToken', refreshToken, getCookieOptions(7 * 24 * 60 * 60 * 1000));
+
+  const populated = await User.findById(hod._id)
+    .populate('department', 'name code totalSemesters');
+  const userResponse = await buildUserResponse(populated);
+
+  res.status(201).json({
+    success: true,
+    message: 'HOD account registered successfully.',
+    user: userResponse,
+    accessToken,
+  });
 });
 
 export const changePassword = asyncHandler(async (req, res) => {

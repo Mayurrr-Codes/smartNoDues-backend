@@ -131,25 +131,27 @@ export const getAssignments = asyncHandler(async (req, res) => {
       }
     });
 
-    (tpl.departmentClearances || []).forEach((deptClr) => {
-      if (String(deptClr.assignedVerifier) === String(teacherId)) {
-        const scopeObj = {
-          templateId: tpl._id,
-          formTitle: tpl.title,
-          formStatus: tpl.status,
-          department: tpl.department,
-          academicYear: tpl.academicYear,
-          semester: tpl.semester,
-          category: 'DEPARTMENT',
-          name: deptClr.departmentName,
-          code: 'DEPT',
-          requirementsCount: deptClr.requirements?.length || 0,
-          requirements: deptClr.requirements || [],
-        };
-        assignedScopes.push(scopeObj);
-        formScopes.push(scopeObj);
-      }
-    });
+    if (req.user.role === 'HOD') {
+      (tpl.departmentClearances || []).forEach((deptClr) => {
+        if (String(deptClr.assignedVerifier) === String(teacherId)) {
+          const scopeObj = {
+            templateId: tpl._id,
+            formTitle: tpl.title,
+            formStatus: tpl.status,
+            department: tpl.department,
+            academicYear: tpl.academicYear,
+            semester: tpl.semester,
+            category: 'DEPARTMENT',
+            name: deptClr.departmentName,
+            code: 'DEPT',
+            requirementsCount: deptClr.requirements?.length || 0,
+            requirements: deptClr.requirements || [],
+          };
+          assignedScopes.push(scopeObj);
+          formScopes.push(scopeObj);
+        }
+      });
+    }
 
     assignedForms.push({
       _id: tpl._id,
@@ -195,8 +197,12 @@ export const getApplications = asyncHandler(async (req, res) => {
   const { status, category, semester, templateId, search, page = 1, limit = 20 } = req.query;
 
   const query = { verifier: teacherId };
+  if (req.user.role !== 'HOD') {
+    query.category = 'SUBJECT';
+  } else if (category && category !== 'ALL') {
+    query.category = category;
+  }
   if (status && status !== 'ALL') query.status = status;
-  if (category && category !== 'ALL') query.category = category;
   if (semester) query.semester = Number(semester);
   if (templateId) query.template = templateId;
 

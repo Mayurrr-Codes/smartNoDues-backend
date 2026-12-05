@@ -33,6 +33,7 @@ export const singleStudentSchema = z.object({
   departmentId: z.string().optional(),
   semester: z.coerce.number().int().min(1).max(8).optional(),
   academicYear: z.string().trim().max(20).optional(),
+  batch: z.string().trim().max(30).optional(),
   idempotencyKey: z.string().trim().max(120).optional(),
 });
 
@@ -64,6 +65,7 @@ export const bulkRegisterSchema = z.object({
   departmentId: z.string().optional(),
   semester: z.coerce.number().int().min(1).max(8).optional(),
   academicYear: z.string().trim().max(20).optional(),
+  batch: z.string().trim().max(30).optional(),
   fileName: z.string().trim().max(200).optional(),
   fileType: z.string().trim().max(20).optional(),
   idempotencyKey: z.string().trim().max(120).optional(),
@@ -108,6 +110,7 @@ const createStudentAndSendEmail = async ({
   department,
   semester,
   academicYear,
+  batch = '',
   registeredBy,
   registrationType,
   batchId = '',
@@ -131,6 +134,7 @@ const createStudentAndSendEmail = async ({
     department: department._id,
     semester: semester || 6,
     academicYear: academicYear || '2025-2026',
+    batch: batch || '2023-27',
     isActive: true,
     mustChangePassword: true,
     createdBy: registeredBy._id,
@@ -208,7 +212,7 @@ export const validatePreviewRows = asyncHandler(async (req, res) => {
 });
 
 export const registerSingleStudent = asyncHandler(async (req, res) => {
-  const { name, enrollmentNumber, email, departmentId, semester, academicYear, idempotencyKey } =
+  const { name, enrollmentNumber, email, departmentId, semester, academicYear, batch, idempotencyKey } =
     req.body;
 
   if (idempotencyKey) {
@@ -260,6 +264,7 @@ export const registerSingleStudent = asyncHandler(async (req, res) => {
     department,
     semester,
     academicYear,
+    batch,
     registeredBy: req.user,
     registrationType: 'SINGLE',
     idempotencyKey: idempotencyKey || '',
@@ -280,6 +285,7 @@ export const registerBulkStudents = asyncHandler(async (req, res) => {
     departmentId,
     semester,
     academicYear,
+    batch,
     fileName = 'bulk-upload',
     fileType = 'excel',
     idempotencyKey,
@@ -357,6 +363,7 @@ export const registerBulkStudents = asyncHandler(async (req, res) => {
             department,
             semester,
             academicYear,
+            batch,
             registeredBy: req.user,
             registrationType: 'BULK',
             batchId,
