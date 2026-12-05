@@ -344,7 +344,20 @@ export const recalculateApplicationProgress = async (applicationId, session = nu
   const approvedCount = items.filter((i) => i.status === 'APPROVED').length;
   const rejectedCount = items.filter((i) => i.status === 'REJECTED').length;
 
-  const progress = total === 0 ? 0 : Math.round((approvedCount / total) * 100);
+  // Compute progress from granular requirement tasks when available so HOD sees exact completion %
+  let totalTasks = 0;
+  let passedTasks = 0;
+  for (const item of items) {
+    if (Array.isArray(item.requirements) && item.requirements.length > 0) {
+      totalTasks += item.requirements.length;
+      passedTasks += item.requirements.filter((r) => r.status === 'APPROVED').length;
+    } else {
+      totalTasks += 1;
+      if (item.status === 'APPROVED') passedTasks += 1;
+    }
+  }
+
+  const progress = totalTasks === 0 ? 0 : Math.round((passedTasks / totalTasks) * 100);
   application.overallProgress = progress;
 
   // Do not overwrite final APPROVED or HOD-REJECTED/ON_HOLD states unless items changed

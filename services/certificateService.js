@@ -10,6 +10,7 @@ import { Certificate, NoDuesApplication } from '../models/index.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const certsDir = path.resolve(__dirname, '../uploads/certificates');
+const logoPath = path.resolve(__dirname, '../assets/iist-logo.png');
 
 if (!fs.existsSync(certsDir)) {
   fs.mkdirSync(certsDir, { recursive: true });
@@ -35,81 +36,95 @@ export const buildCertificatePdf = async (certificate, outputPath) => {
     const width = doc.page.width;
     const height = doc.page.height;
 
-    // Subtle background & double decorative border
-    doc.rect(0, 0, width, height).fill('#f8fafc');
-    doc.rect(20, 20, width - 40, height - 40).lineWidth(2.5).stroke('#1e3a8a');
-    doc.rect(28, 28, width - 56, height - 56).lineWidth(0.8).stroke('#6366f1');
+    // Warm Ivory / Parchment Background + Maroon & Antique Gold Heritage Borders (Non-Blue)
+    doc.rect(0, 0, width, height).fill('#fffdf7');
+    doc.rect(18, 18, width - 36, height - 36).lineWidth(3).stroke('#7b1e24');
+    doc.rect(26, 26, width - 52, height - 52).lineWidth(1.2).stroke('#c58b2a');
 
-    // Top Header Banner
-    doc.rect(28, 28, width - 56, 86).fill('#1e3a8a');
+    // Top Institutional Header Banner (Deep Maroon with Gold Accent Strip)
+    doc.rect(26, 26, width - 52, 88).fill('#7b1e24');
+    doc.rect(26, 114, width - 52, 4).fill('#c58b2a');
 
-    // College Emblem Placeholder Circle
-    doc.circle(78, 71, 24).fill('#ffffff');
-    doc
-      .fillColor('#1e3a8a')
-      .font('Helvetica-Bold')
-      .fontSize(12)
-      .text(env.collegeCode, 54, 65, { width: 48, align: 'center' });
+    // Official IIST College Logo (or Fallback Crest)
+    if (fs.existsSync(logoPath)) {
+      doc.circle(78, 70, 28).fill('#ffffff');
+      doc.image(logoPath, 52, 44, { width: 52, height: 52 });
+    } else {
+      doc.circle(78, 70, 26).fill('#ffffff');
+      doc
+        .fillColor('#7b1e24')
+        .font('Helvetica-Bold')
+        .fontSize(12)
+        .text(env.collegeCode || 'IIST', 54, 64, { width: 48, align: 'center' });
+    }
 
     // College Name & Address
+    const displayCollegeName = 'INDORE INSTITUTE OF SCIENCE AND TECHNOLOGY, INDORE';
     doc
       .fillColor('#ffffff')
       .font('Helvetica-Bold')
-      .fontSize(20)
-      .text(env.collegeName.toUpperCase(), 118, 48, { width: width - 170 });
+      .fontSize(18)
+      .text(displayCollegeName, 120, 48, { width: width - 170 });
 
     doc
-      .fillColor('#dbeafe')
+      .fillColor('#fde68a')
       .font('Helvetica')
       .fontSize(10)
-      .text(env.collegeAddress, 118, 75, { width: width - 170 });
+      .text(
+        `${env.collegeAddress || 'Rau - Pithampur Rd, Rau, Indore, Madhya Pradesh'}  |  College Code: ${env.collegeCode || '0818'}`,
+        120,
+        75,
+        { width: width - 170 }
+      );
 
     // Certificate Title
     doc
-      .fillColor('#0f172a')
+      .fillColor('#1e293b')
       .font('Helvetica-Bold')
-      .fontSize(24)
-      .text('OFFICIAL NO-DUES CLEARANCE CERTIFICATE', 40, 138, {
+      .fontSize(22)
+      .text('OFFICIAL NO-DUES CLEARANCE CERTIFICATE', 40, 140, {
         width: width - 80,
         align: 'center',
       });
 
     doc
-      .moveTo(220, 172)
-      .lineTo(width - 220, 172)
-      .lineWidth(1.5)
-      .stroke('#4f46e5');
+      .moveTo(210, 172)
+      .lineTo(width - 210, 172)
+      .lineWidth(1.8)
+      .stroke('#c58b2a');
 
-    // Certificate ID & Date Pill
+    // Certificate ID & Issue Date
     doc
       .fillColor('#475569')
-      .font('Helvetica')
+      .font('Helvetica-Bold')
       .fontSize(10)
       .text(`Certificate ID: ${certificate.certificateId}`, 56, 186);
 
-    doc.text(
-      `Issued On: ${new Date(certificate.approvalDate).toLocaleDateString('en-IN', {
-        day: '2-digit',
-        month: 'long',
-        year: 'numeric',
-      })}`,
-      width - 280,
-      186,
-      { width: 224, align: 'right' }
-    );
+    doc
+      .font('Helvetica')
+      .text(
+        `Issued On: ${new Date(certificate.approvalDate).toLocaleDateString('en-IN', {
+          day: '2-digit',
+          month: 'long',
+          year: 'numeric',
+        })}`,
+        width - 280,
+        186,
+        { width: 224, align: 'right' }
+      );
 
     // Body Statement
     doc
-      .fillColor('#1e293b')
+      .fillColor('#334155')
       .font('Helvetica')
       .fontSize(13)
-      .text('This is to certify that', 60, 224, { width: width - 120, align: 'center' });
+      .text('This is to certify that', 60, 222, { width: width - 120, align: 'center' });
 
     doc
-      .fillColor('#1e3a8a')
+      .fillColor('#7b1e24')
       .font('Helvetica-Bold')
-      .fontSize(22)
-      .text(certificate.studentName, 60, 248, { width: width - 120, align: 'center' });
+      .fontSize(23)
+      .text(certificate.studentName, 60, 246, { width: width - 120, align: 'center' });
 
     doc
       .fillColor('#334155')
@@ -118,7 +133,7 @@ export const buildCertificatePdf = async (certificate, outputPath) => {
       .text(
         `bearing Enrollment Number ${certificate.enrollmentNumber}, of the Department of ${certificate.departmentName}, Semester ${certificate.semester} (Academic Session ${certificate.academicYear}), has duly completed all academic, laboratory, library, departmental, and institutional fee clearances.`,
         84,
-        286,
+        284,
         {
           width: width - 168,
           align: 'center',
@@ -126,13 +141,13 @@ export const buildCertificatePdf = async (certificate, outputPath) => {
         }
       );
 
-    // Detail Card Box
-    const cardY = 352;
-    doc.roundedRect(64, cardY, width - 270, 108, 8).fillAndStroke('#ffffff', '#cbd5e1');
+    // Detail Card Box (Warm Cream + Gold Border)
+    const cardY = 350;
+    doc.roundedRect(64, cardY, width - 270, 108, 8).fillAndStroke('#ffffff', '#d6cfc2');
 
     const col1X = 84;
     const col2X = 320;
-    doc.fillColor('#64748b').font('Helvetica').fontSize(9.5);
+    doc.fillColor('#64748b').font('Helvetica-Bold').fontSize(9);
     doc.text('STUDENT NAME', col1X, cardY + 14);
     doc.text('ENROLLMENT NO.', col2X, cardY + 14);
     doc.text('DEPARTMENT', col1X, cardY + 58);
@@ -152,7 +167,7 @@ export const buildCertificatePdf = async (certificate, outputPath) => {
     // QR Code Block on Right
     const qrBase64 = certificate.qrCodeDataUrl.replace(/^data:image\/png;base64,/, '');
     const qrBuffer = Buffer.from(qrBase64, 'base64');
-    doc.roundedRect(width - 186, cardY, 122, 128, 8).fillAndStroke('#ffffff', '#cbd5e1');
+    doc.roundedRect(width - 186, cardY, 122, 128, 8).fillAndStroke('#ffffff', '#c58b2a');
     doc.image(qrBuffer, width - 170, cardY + 10, { width: 90, height: 90 });
     doc
       .fillColor('#475569')
@@ -168,23 +183,27 @@ export const buildCertificatePdf = async (certificate, outputPath) => {
       .fillColor('#0f172a')
       .font('Helvetica-Bold')
       .fontSize(11)
-      .text(certificate.hodName, 64, 502);
+      .text(certificate.hodName, 64, 500);
     doc
       .fillColor('#475569')
       .font('Helvetica')
       .fontSize(9.5)
-      .text(`Head of Department (${certificate.departmentCode || certificate.departmentName})`, 64, 518);
+      .text(
+        `Head of Department (${certificate.departmentCode || certificate.departmentName})`,
+        64,
+        516
+      );
     doc
-      .fillColor('#16a34a')
+      .fillColor('#7b1e24')
       .font('Helvetica-Bold')
       .fontSize(9)
-      .text('DIGITALLY SIGNED & VERIFIED', 64, 534);
+      .text('DIGITALLY SIGNED & VERIFIED BY HOD', 64, 532);
 
     doc
       .fillColor('#64748b')
       .font('Helvetica')
       .fontSize(8.5)
-      .text(`Verify online: ${certificate.verificationUrl}`, 64, height - 48, {
+      .text(`Verify online: ${certificate.verificationUrl}`, 64, height - 46, {
         width: width - 128,
         align: 'center',
       });
@@ -197,7 +216,6 @@ export const buildCertificatePdf = async (certificate, outputPath) => {
 };
 
 export const createAndIssueCertificate = async ({ application, student, department, hod, session = null }) => {
-  // Check if already issued
   const existing = await Certificate.findOne({ application: application._id }).session(session);
   if (existing) return existing;
 
@@ -206,7 +224,7 @@ export const createAndIssueCertificate = async ({ application, student, departme
   const qrCodeDataUrl = await QRCode.toDataURL(verificationUrl, {
     width: 240,
     margin: 1,
-    color: { dark: '#0f172a', light: '#ffffff' },
+    color: { dark: '#1e293b', light: '#ffffff' },
   });
 
   const pdfFilename = `${certId}.pdf`;

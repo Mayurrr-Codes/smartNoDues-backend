@@ -70,6 +70,7 @@ export const getDashboard = asyncHandler(async (req, res) => {
     semesterAnalytics,
     recentActivities,
     departments,
+    studentProgressApps,
   ] = await Promise.all([
     User.countDocuments({ role: 'STUDENT', isActive: true }),
     User.countDocuments({ role: 'TEACHER', isActive: true }),
@@ -162,7 +163,55 @@ export const getDashboard = asyncHandler(async (req, res) => {
       .populate('application', 'applicationNumber')
       .lean(),
     Department.find({ isActive: true }).sort({ name: 1 }).lean(),
+    NoDuesApplication.find(appFilter)
+      .populate('student', 'name email enrollmentNumber semester')
+      .populate('department', 'name code')
+      .populate('certificate', 'certificateId approvalDate')
+      .sort({ updatedAt: -1 })
+      .limit(15)
+      .lean(),
   ]);
+
+  const dashAppIds = studentProgressApps.map((a) => a._id);
+  const [dashClearanceAgg, dashFees] = dashAppIds.length
+    ? await Promise.all([
+        ClearanceItem.aggregate([
+          { $match: { application: { $in: dashAppIds } } },
+          {
+            $group: {
+              _id: '$application',
+              total: { $sum: 1 },
+              approved: { $sum: { $cond: [{ $eq: ['$status', 'APPROVED'] }, 1, 0] } },
+              rejected: { $sum: { $cond: [{ $eq: ['$status', 'REJECTED'] }, 1, 0] } },
+              pending: {
+                $sum: {
+                  $cond: [
+                    { $in: ['$status', ['PENDING', 'UNDER_REVIEW', 'NOT_STARTED']] },
+                    1,
+                    0,
+                  ],
+                },
+              },
+            },
+          },
+        ]),
+        FeeVerification.find({ application: { $in: dashAppIds } }).lean(),
+      ])
+    : [[], []];
+
+  const dashClrMap = new Map(dashClearanceAgg.map((c) => [String(c._id), c]));
+  const dashFeeMap = new Map(dashFees.map((f) => [String(f.application), f]));
+
+  const studentProgressList = studentProgressApps.map((a) => ({
+    ...a,
+    clearanceSummary: dashClrMap.get(String(a._id)) || {
+      total: 0,
+      approved: 0,
+      rejected: 0,
+      pending: 0,
+    },
+    feeVerification: dashFeeMap.get(String(a._id)) || null,
+  }));
 
   res.json({
     success: true,
@@ -181,6 +230,7 @@ export const getDashboard = asyncHandler(async (req, res) => {
     semesterAnalytics,
     recentActivities,
     departments,
+    studentProgressList,
   });
 });
 
@@ -467,7 +517,7 @@ export const getApplications = asyncHandler(async (req, res) => {
     search,
     page = 1,
     limit = 15,
-    scope = 'hod_queue',
+    scope = 'all',
   } = req.query;
 
   const query = {};
@@ -516,12 +566,44 @@ export const getApplications = asyncHandler(async (req, res) => {
   ]);
 
   const appIds = applications.map((a) => a._id);
-  const feeDocs = await FeeVerification.find({ application: { $in: appIds } }).lean();
+  const [feeDocs, clearanceAgg] = await Promise.all([
+    FeeVerification.find({ application: { $in: appIds } }).lean(),
+    appIds.length
+      ? ClearanceItem.aggregate([
+          { $match: { application: { $in: appIds } } },
+          {
+            $group: {
+              _id: '$application',
+              total: { $sum: 1 },
+              approved: { $sum: { $cond: [{ $eq: ['$status', 'APPROVED'] }, 1, 0] } },
+              rejected: { $sum: { $cond: [{ $eq: ['$status', 'REJECTED'] }, 1, 0] } },
+              pending: {
+                $sum: {
+                  $cond: [
+                    { $in: ['$status', ['PENDING', 'UNDER_REVIEW', 'NOT_STARTED']] },
+                    1,
+                    0,
+                  ],
+                },
+              },
+            },
+          },
+        ])
+      : [],
+  ]);
+
   const feeByApp = new Map(feeDocs.map((f) => [String(f.application), f]));
+  const clrByApp = new Map(clearanceAgg.map((c) => [String(c._id), c]));
 
   const enriched = applications.map((a) => ({
     ...a,
     feeVerification: feeByApp.get(String(a._id)) || null,
+    clearanceSummary: clrByApp.get(String(a._id)) || {
+      total: 0,
+      approved: 0,
+      rejected: 0,
+      pending: 0,
+    },
   }));
 
   res.json({
@@ -651,32 +733,21 @@ export const approveApplication = asyncHandler(async (req, res) => {
   }
 
   const clearances = await ClearanceItem.find({ application: application._id });
-  if (!clearances.length) {
-    throw new ApiError(400, 'No clearance records found for this application.');
-  }
-
-  const unapproved = clearances.filter((c) => c.status !== 'APPROVED');
-  if (unapproved.length > 0) {
-    throw new ApiError(
-      400,
-      `Cannot perform final approval. ${unapproved.length} clearance(s) are still not approved.`
-    );
-  }
-
+  const unapprovedCount = clearances.filter((c) => c.status !== 'APPROVED').length;
   const feeDoc = await FeeVerification.findOne({ application: application._id });
-  if (!feeDoc || feeDoc.status !== 'Paid') {
-    throw new ApiError(
-      400,
-      `Final approval blocked: Fee status is "${feeDoc?.status || 'Pending'}". Fees must be verified as "Paid" before issuing No-Dues approval.`
-    );
-  }
+  const feesNotPaid = !feeDoc || feeDoc.status !== 'Paid';
+  const overrideUsed = unapprovedCount > 0 || feesNotPaid;
 
   const previousStatus = application.status;
 
   const certificate = await runWithOptionalTransaction(async (session) => {
     application.status = 'APPROVED';
     application.overallProgress = 100;
-    application.hodRemarks = remarks || 'All clearances and fees verified. Approved.';
+    application.hodRemarks =
+      remarks?.trim() ||
+      (overrideUsed
+        ? `Final HOD verification & approval granted (${unapprovedCount} pending clearance(s) overridden by HOD).`
+        : 'All clearances and fees verified. Approved.');
     application.hodReviewedBy = req.user._id;
     application.hodReviewedAt = new Date();
     await application.save({ session });
@@ -696,20 +767,33 @@ export const approveApplication = asyncHandler(async (req, res) => {
       previousStatus,
       newStatus: 'APPROVED',
       remarks: application.hodRemarks,
-      metadata: { certificateId: cert.certificateId },
+      metadata: {
+        certificateId: cert.certificateId,
+        overrideUsed,
+        pendingClearancesAtApproval: unapprovedCount,
+        feeStatusAtApproval: feeDoc?.status || 'Under Verification',
+      },
       session,
     });
 
     return cert;
   });
 
+  const serverBase = `${req.protocol}://${req.get('host')}`;
+  const certificateDownloadUrl = `${serverBase}/api/public/certificates/${certificate.certificateId}/pdf`;
+
   await createNotification({
     recipient: application.student._id,
     sender: req.user._id,
     type: 'NO_DUES_APPROVED',
-    title: 'No-Dues Application Approved!',
-    message: `Congratulations! Your No-Dues application (${application.applicationNumber}) has been approved by HOD. Your digital certificate (${certificate.certificateId}) is ready to download.`,
+    title: 'No-Dues Application Approved & Certificate Ready!',
+    message: `Congratulations! Your No-Dues application (${application.applicationNumber}) has been verified and approved by HOD. Your official digital certificate (${certificate.certificateId}) is ready to download.`,
     link: '/student/certificates',
+    metadata: {
+      certificateId: certificate.certificateId,
+      certificateDownloadUrl,
+      verificationUrl: certificate.verificationUrl,
+    },
     sendEmail: true,
   });
 

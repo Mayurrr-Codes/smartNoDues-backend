@@ -439,3 +439,97 @@ export const sendTeacherRegistrationCredentialsEmail = async ({
     subject: 'Your College No-Dues Portal Faculty Account Has Been Created',
     tags: ['teacher-registration', 'credentials'],
   });
+
+/**
+ * Builds a responsive, institutional HTML email for portal notifications (approvals, releases, certificates).
+ */
+export const buildInstitutionalNotificationEmailHtml = ({
+  recipientName = '',
+  title,
+  message,
+  ctaLabel = 'Open No-Dues Portal',
+  ctaUrl = '',
+  secondaryLabel = '',
+  secondaryUrl = '',
+  badgeText = 'OFFICIAL NOTIFICATION',
+}) => {
+  const frontendUrl = (env.frontendUrl || env.clientUrl || 'http://localhost:5173').replace(/\/+$/, '');
+  const resolvedCta = ctaUrl || frontendUrl;
+  const collegeName = 'INDORE INSTITUTE OF SCIENCE AND TECHNOLOGY, INDORE';
+  const collegeAddress = env.collegeAddress || 'Rau - Pithampur Rd, Rau, Indore, Madhya Pradesh';
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(title)}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f6f3ee;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1e293b;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f6f3ee;padding:28px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e5ddd0;box-shadow:0 4px 18px rgba(30,41,59,0.06);">
+          <tr>
+            <td style="background-color:#7b1e24;padding:22px 28px;border-bottom:4px solid #c58b2a;">
+              <p style="margin:0;font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:#fde68a;font-weight:700;">
+                ${escapeHtml(badgeText)}
+              </p>
+              <h1 style="margin:6px 0 0;font-size:17px;line-height:1.35;font-weight:700;color:#ffffff;">
+                ${escapeHtml(collegeName)}
+              </h1>
+              <p style="margin:3px 0 0;font-size:12px;color:#f8fafc;opacity:0.9;">
+                Smart No-Dues &amp; Clearance Management Portal
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:28px;">
+              ${
+                recipientName
+                  ? `<p style="margin:0 0 12px;font-size:15px;color:#0f172a;">Dear <strong>${escapeHtml(recipientName)}</strong>,</p>`
+                  : ''
+              }
+              <h2 style="margin:0 0 12px;font-size:18px;line-height:1.35;color:#7b1e24;font-weight:700;">
+                ${escapeHtml(title)}
+              </h2>
+              <div style="background-color:#faf8f5;border-left:4px solid #c58b2a;border-radius:6px;padding:16px 18px;margin:14px 0 22px;">
+                <p style="margin:0;font-size:14px;line-height:1.65;color:#334155;">
+                  ${escapeHtml(message)}
+                </p>
+              </div>
+              <div style="text-align:center;margin:24px 0 12px;">
+                <a href="${escapeHtml(resolvedCta)}" target="_blank" rel="noopener noreferrer"
+                   style="display:inline-block;background-color:#7b1e24;color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:12px 26px;border-radius:8px;border:1px solid #5e151a;">
+                  ${escapeHtml(ctaLabel)}
+                </a>
+              </div>
+              ${
+                secondaryUrl && secondaryLabel
+                  ? `<div style="text-align:center;margin:10px 0 0;">
+                      <a href="${escapeHtml(secondaryUrl)}" target="_blank" rel="noopener noreferrer"
+                         style="display:inline-block;color:#7b1e24;text-decoration:underline;font-weight:600;font-size:13px;">
+                        ${escapeHtml(secondaryLabel)}
+                      </a>
+                    </div>`
+                  : ''
+              }
+              <p style="margin:24px 0 0;font-size:13px;line-height:1.6;color:#475569;">
+                Regards,<br />
+                <strong>College Administration</strong><br />
+                <span style="font-size:12px;color:#64748b;">${escapeHtml(collegeName)}</span>
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#faf8f5;border-top:1px solid #e5ddd0;padding:14px 28px;text-align:center;font-size:11px;color:#64748b;">
+              ${escapeHtml(collegeAddress)} • Automated Institutional Notification
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+};

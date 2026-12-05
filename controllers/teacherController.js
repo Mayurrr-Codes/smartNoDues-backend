@@ -35,6 +35,32 @@ export const teacherRejectSchema = z.object({
     .optional(),
 });
 
+export const teacherScopeTasksSchema = z.object({
+  category: z.enum(['SUBJECT', 'DEPARTMENT']),
+  scopeName: z.string().trim().min(1, 'Subject code or department name is required'),
+  requirements: z
+    .array(
+      z.object({
+        key: z.string().trim().min(1),
+        label: z.string().trim().min(2, 'Task label must be at least 2 characters').max(120),
+        type: z
+          .enum([
+            'assignment',
+            'presentation',
+            'practical',
+            'lab_record',
+            'attendance',
+            'project',
+            'custom',
+          ])
+          .default('custom'),
+        required: z.boolean().default(true),
+        requiresUpload: z.boolean().default(false),
+      })
+    )
+    .min(1, 'At least one task/requirement is required'),
+});
+
 export const getAssignments = asyncHandler(async (req, res) => {
   const teacherId = req.user._id;
 
@@ -98,6 +124,7 @@ export const getAssignments = asyncHandler(async (req, res) => {
           name: sub.subjectName,
           code: sub.subjectCode,
           requirementsCount: sub.requirements?.length || 0,
+          requirements: sub.requirements || [],
         };
         assignedScopes.push(scopeObj);
         formScopes.push(scopeObj);
@@ -117,6 +144,7 @@ export const getAssignments = asyncHandler(async (req, res) => {
           name: deptClr.departmentName,
           code: 'DEPT',
           requirementsCount: deptClr.requirements?.length || 0,
+          requirements: deptClr.requirements || [],
         };
         assignedScopes.push(scopeObj);
         formScopes.push(scopeObj);
@@ -244,7 +272,7 @@ export const approveClearance = asyncHandler(async (req, res) => {
       const match = resMap.get(reqItem.key);
       return {
         ...reqItem.toObject(),
-        status: match ? match.status : 'APPROVED',
+        status: match ? match.status : reqItem.status || 'PENDING',
         remarks: match?.remarks ?? reqItem.remarks,
       };
     });
@@ -388,4 +416,87 @@ export const reverifyClearance = asyncHandler(async (req, res) => {
   }
   req.body = { remarks: remarks || 'Re-verified and approved.', requirementResults };
   return approveClearance(req, res);
+});
+
+/**
+ * Allows an assigned teacher/verifier to define or customize their own unit tasks/assignments
+ * for a No-Dues form scope, and syncs them to all students' ClearanceItems.
+ */
+export const updateTeacherScopeTasks = asyncHandler(async (req, res) => {
+  const { templateId } = req.params;
+  const { category, scopeName, requirements } = req.body;
+  const teacherId = req.user._id;
+
+  const template = await NoDuesTemplate.findById(templateId);
+  if (!template) {
+    throw new ApiError(404, 'No-Dues form not found.');
+  }
+  if (template.status === 'COMPLETED' || template.status === 'ARCHIVED') {
+    throw new ApiError(400, `Cannot modify tasks on a ${template.status.toLowerCase()} form.`);
+  }
+
+  let matchedScope = null;
+  if (category === 'SUBJECT') {
+    matchedScope = template.subjects.find(
+      (s) =>
+        String(s.assignedTeacher) === String(teacherId) &&
+        String(s.subjectCode).toUpperCase() === String(scopeName).toUpperCase()
+    );
+  } else {
+    matchedScope = template.departmentClearances.find(
+      (d) =>
+        String(d.assignedVerifier) === String(teacherId) &&
+        String(d.departmentName).toLowerCase() === String(scopeName).toLowerCase()
+    );
+  }
+
+  if (!matchedScope) {
+    throw new ApiError(403, 'You are not assigned to this subject/department scope in this form.');
+  }
+
+  matchedScope.requirements = requirements;
+  await template.save();
+
+  const itemQuery = {
+    template: template._id,
+    verifier: teacherId,
+    category,
+    ...(category === 'SUBJECT'
+      ? { subjectCode: String(scopeName).toUpperCase() }
+      : { departmentName: matchedScope.departmentName }),
+  };
+
+  const items = await ClearanceItem.find(itemQuery);
+  const affectedAppIds = new Set();
+
+  for (const item of items) {
+    const existingByKey = new Map(
+      (item.requirements || []).map((r) => [r.key, r.toObject ? r.toObject() : r])
+    );
+    item.requirements = requirements.map((reqDef) => {
+      const prev = existingByKey.get(reqDef.key);
+      return {
+        key: reqDef.key,
+        label: reqDef.label,
+        type: reqDef.type || 'custom',
+        required: reqDef.required !== false,
+        requiresUpload: Boolean(reqDef.requiresUpload),
+        status: prev?.status || 'PENDING',
+        remarks: prev?.remarks || '',
+      };
+    });
+    await item.save();
+    affectedAppIds.add(String(item.application));
+  }
+
+  await Promise.all(
+    [...affectedAppIds].map((appId) => recalculateApplicationProgress(appId))
+  );
+
+  res.json({
+    success: true,
+    message: `Updated ${requirements.length} task(s) and synced to ${items.length} student clearance(s).`,
+    requirements: matchedScope.requirements,
+    syncedStudents: items.length,
+  });
 });

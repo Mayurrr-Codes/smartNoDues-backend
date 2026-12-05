@@ -695,7 +695,11 @@ export const getStudentsMonitoring = asyncHandler(async (req, res) => {
     .sort({ createdAt: -1 })
     .lean();
 
-  const appByStudent = new Map(apps.map((a) => [String(a.student), a]));
+  const appByStudent = new Map();
+  for (const a of apps) {
+    const key = String(a.student);
+    if (!appByStudent.has(key)) appByStudent.set(key, a);
+  }
 
   const clearanceCounts = await ClearanceItem.aggregate([
     { $match: { application: { $in: apps.map((a) => a._id) } } },

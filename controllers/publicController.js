@@ -1,7 +1,9 @@
+import fs from 'fs';
 import { Certificate, StudentRegistrationLog, TeacherRegistrationLog } from '../models/index.js';
 import { env } from '../config/env.js';
 import { ApiError } from '../utils/ApiError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import { buildCertificatePdf, getCertificatePdfPath } from '../services/certificateService.js';
 
 export const verifyCertificatePublic = asyncHandler(async (req, res) => {
   const { certificateId } = req.params;
@@ -97,4 +99,31 @@ export const handleBrevoWebhook = asyncHandler(async (req, res) => {
   }
 
   res.json({ success: true, processed: updatedCount });
+});
+
+export const downloadPublicCertificatePdf = asyncHandler(async (req, res) => {
+  const { certificateId } = req.params;
+  const cert = await Certificate.findOne({
+    certificateId: certificateId.trim().toUpperCase(),
+  });
+
+  if (!cert) {
+    throw new ApiError(404, 'Certificate not found.');
+  }
+  if (!cert.isValid) {
+    throw new ApiError(403, 'This certificate has been revoked.');
+  }
+
+  let pdfPath = getCertificatePdfPath(cert.pdfFilename);
+  if (!pdfPath || !fs.existsSync(pdfPath)) {
+    const filename = `${cert.certificateId}.pdf`;
+    pdfPath = getCertificatePdfPath(filename);
+    await buildCertificatePdf(cert.toObject(), pdfPath);
+    cert.pdfFilename = filename;
+    await cert.save();
+  }
+
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${cert.certificateId}.pdf"`);
+  fs.createReadStream(pdfPath).pipe(res);
 });

@@ -1,6 +1,8 @@
 import { Notification, User } from '../models/index.js';
 import { emitToUser } from './socketService.js';
 import { sendEmailNotification } from './emailService.js';
+import { buildInstitutionalNotificationEmailHtml } from './brevo-email.service.js';
+import { env } from '../config/env.js';
 
 export const createNotification = async ({
   recipient,
@@ -38,15 +40,28 @@ export const createNotification = async ({
   if (sendEmail) {
     const recipientUser = await User.findById(recipient).select('email name preferences').lean();
     if (recipientUser?.email && recipientUser?.preferences?.emailNotifications !== false) {
+      const frontendBase = (env.frontendUrl || env.clientUrl || 'http://localhost:5173').replace(
+        /\/+$/,
+        ''
+      );
+      const portalLink = link ? `${frontendBase}${link.startsWith('/') ? link : `/${link}`}` : frontendBase;
+      const certDownloadUrl = metadata?.certificateDownloadUrl || '';
+      const verifyUrl = metadata?.verificationUrl || '';
+
       sendEmailNotification({
         to: recipientUser.email,
         toName: recipientUser.name,
-        subject: `[Smart No-Dues] ${title}`,
-        text: `${message}\n\nOpen portal: ${link || '/'}`,
-        html: `<div style="font-family:Inter,Arial,sans-serif;padding:20px;max-width:560px">
-          <h2 style="color:#1e40af;margin-bottom:8px">${title}</h2>
-          <p style="color:#334155;line-height:1.6">${message}</p>
-        </div>`,
+        subject: `[IIST No-Dues] ${title}`,
+        text: `${message}\n\n${certDownloadUrl ? `Download Certificate: ${certDownloadUrl}\n` : ''}Open portal: ${portalLink}`,
+        html: buildInstitutionalNotificationEmailHtml({
+          recipientName: recipientUser.name,
+          title,
+          message,
+          ctaLabel: certDownloadUrl ? 'Download No-Dues Certificate (PDF)' : 'Open No-Dues Portal',
+          ctaUrl: certDownloadUrl || portalLink,
+          secondaryLabel: verifyUrl ? 'Verify Certificate Online' : '',
+          secondaryUrl: verifyUrl,
+        }),
       }).catch(() => {});
     }
   }
