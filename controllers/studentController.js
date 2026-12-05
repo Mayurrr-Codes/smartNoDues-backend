@@ -1,5 +1,4 @@
 import crypto from 'crypto';
-import fs from 'fs';
 import {
   NoDuesTemplate,
   NoDuesApplication,
@@ -20,7 +19,7 @@ import {
   provisionPublishedFormsForStudent,
   provisionApplicationForStudentAndTemplate,
 } from '../services/applicationService.js';
-import { buildCertificatePdf, getCertificatePdfPath } from '../services/certificateService.js';
+import { streamCertificatePdf } from '../services/certificateService.js';
 
 const generateApplicationNumber = (deptCode = 'GEN', semester = 1) => {
   const year = new Date().getFullYear();
@@ -389,16 +388,5 @@ export const downloadCertificatePdf = asyncHandler(async (req, res) => {
     throw new ApiError(403, 'Unauthorized to download this certificate.');
   }
 
-  let pdfPath = getCertificatePdfPath(cert.pdfFilename);
-  if (!pdfPath || !fs.existsSync(pdfPath)) {
-    const filename = `${cert.certificateId}.pdf`;
-    pdfPath = getCertificatePdfPath(filename);
-    await buildCertificatePdf(cert.toObject(), pdfPath);
-    cert.pdfFilename = filename;
-    await cert.save();
-  }
-
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `attachment; filename="${cert.certificateId}.pdf"`);
-  fs.createReadStream(pdfPath).pipe(res);
+  await streamCertificatePdf(cert, res);
 });

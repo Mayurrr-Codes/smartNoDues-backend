@@ -268,3 +268,23 @@ export const getCertificatePdfPath = (pdfFilename) => {
   const safeName = path.basename(pdfFilename);
   return path.join(certsDir, safeName);
 };
+
+/**
+ * Ensures the PDF exists on disk (rebuilding if missing) and streams it to the HTTP response.
+ */
+export const streamCertificatePdf = async (cert, res) => {
+  let pdfPath = getCertificatePdfPath(cert.pdfFilename);
+  if (!pdfPath || !fs.existsSync(pdfPath)) {
+    const filename = `${cert.certificateId}.pdf`;
+    pdfPath = getCertificatePdfPath(filename);
+    await buildCertificatePdf(cert.toObject ? cert.toObject() : cert, pdfPath);
+    if (typeof cert.save === 'function') {
+      cert.pdfFilename = filename;
+      await cert.save();
+    }
+  }
+
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${cert.certificateId}.pdf"`);
+  fs.createReadStream(pdfPath).pipe(res);
+};

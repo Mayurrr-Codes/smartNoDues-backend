@@ -3,6 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
+import rateLimit from 'express-rate-limit';
 import { env, corsOriginHandler } from './config/env.js';
 import { connectDB } from './config/db.js';
 import { initBrevo, isBrevoDemoKey } from './config/brevo.js';
@@ -49,6 +50,19 @@ app.get('/api/health', (_req, res) => {
     timestamp: new Date().toISOString(),
   });
 });
+
+// Global API Rate Limiter
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 400,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many requests from this IP. Please try again shortly.',
+  },
+});
+app.use('/api', apiLimiter);
 
 // Modular REST API Routes
 app.use('/api/auth', authRoutes);
