@@ -24,8 +24,13 @@ export const env = {
     .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean),
   publicVerifyBaseUrl: process.env.PUBLIC_VERIFY_BASE_URL || 'http://localhost:5173/verify',
-  cookieSecure: process.env.COOKIE_SECURE === 'true',
-  cookieSameSite: process.env.COOKIE_SAME_SITE || 'lax',
+  cookieSecure:
+    process.env.COOKIE_SECURE !== undefined
+      ? process.env.COOKIE_SECURE === 'true'
+      : process.env.NODE_ENV === 'production',
+  cookieSameSite:
+    process.env.COOKIE_SAME_SITE ||
+    (process.env.NODE_ENV === 'production' ? 'none' : 'lax'),
   emailEnabled: process.env.EMAIL_ENABLED === 'true',
   emailProvider: process.env.EMAIL_PROVIDER || 'brevo',
   brevoApiKey: process.env.BREVO_API_KEY || '',
