@@ -441,7 +441,8 @@ export const sendTeacherRegistrationCredentialsEmail = async ({
   });
 
 /**
- * Builds a responsive, institutional HTML email for portal notifications (approvals, releases, certificates).
+ * Builds a responsive, modern HTML email for portal notifications (approvals, releases, certificates)
+ * matching the clean card design of the registration credential emails.
  */
 export const buildInstitutionalNotificationEmailHtml = ({
   recipientName = '',
@@ -451,34 +452,42 @@ export const buildInstitutionalNotificationEmailHtml = ({
   ctaUrl = '',
   secondaryLabel = '',
   secondaryUrl = '',
-  badgeText = 'OFFICIAL NOTIFICATION',
+  badgeText = 'PORTAL NOTIFICATION',
 }) => {
   const frontendUrl = (env.frontendUrl || env.clientUrl || 'http://localhost:5173').replace(/\/+$/, '');
   const resolvedCta = ctaUrl || frontendUrl;
-  const collegeName = 'INDORE INSTITUTE OF SCIENCE AND TECHNOLOGY, INDORE';
+  const collegeName = env.collegeName || 'INDORE INSTITUTE OF SCIENCE AND TECHNOLOGY, INDORE';
+  const collegeCode = env.collegeCode ? ` (${env.collegeCode})` : '';
   const collegeAddress = env.collegeAddress || 'Rau - Pithampur Rd, Rau, Indore, Madhya Pradesh';
+
+  const safeCollegeName = escapeHtml(`${collegeName}${collegeCode}`);
+  const safeTitle = escapeHtml(title);
+  const safeMessage = escapeHtml(message);
+  const safeCtaUrl = escapeHtml(resolvedCta);
+  const safeCtaLabel = escapeHtml(ctaLabel);
+  const safeCollegeAddress = escapeHtml(collegeAddress);
 
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${escapeHtml(title)}</title>
+  <title>${safeTitle}</title>
 </head>
-<body style="margin:0;padding:0;background-color:#f6f3ee;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1e293b;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f6f3ee;padding:28px 12px;">
+<body style="margin:0;padding:0;background-color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f1f5f9;padding:28px 12px;">
     <tr>
       <td align="center">
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e5ddd0;box-shadow:0 4px 18px rgba(30,41,59,0.06);">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 4px 16px rgba(15,23,42,0.06);">
           <tr>
-            <td style="background-color:#7b1e24;padding:22px 28px;border-bottom:4px solid #c58b2a;">
-              <p style="margin:0;font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:#fde68a;font-weight:700;">
-                ${escapeHtml(badgeText)}
+            <td style="background:linear-gradient(135deg,#1e1b4b 0%,#312e81 55%,#1d4ed8 100%);padding:26px 28px 22px;color:#ffffff;">
+              <p style="margin:0;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#c7d2fe;font-weight:700;">
+                ${escapeHtml(badgeText)} • ${safeCollegeName}
               </p>
-              <h1 style="margin:6px 0 0;font-size:17px;line-height:1.35;font-weight:700;color:#ffffff;">
-                ${escapeHtml(collegeName)}
+              <h1 style="margin:8px 0 0;font-size:20px;line-height:1.35;font-weight:700;color:#ffffff;">
+                ${safeTitle}
               </h1>
-              <p style="margin:3px 0 0;font-size:12px;color:#f8fafc;opacity:0.9;">
+              <p style="margin:5px 0 0;font-size:13px;color:#e0e7ff;">
                 Smart No-Dues &amp; Clearance Management Portal
               </p>
             </td>
@@ -487,43 +496,53 @@ export const buildInstitutionalNotificationEmailHtml = ({
             <td style="padding:28px;">
               ${
                 recipientName
-                  ? `<p style="margin:0 0 12px;font-size:15px;color:#0f172a;">Dear <strong>${escapeHtml(recipientName)}</strong>,</p>`
+                  ? `<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:#0f172a;">Dear <strong>${escapeHtml(recipientName)}</strong>,</p>`
                   : ''
               }
-              <h2 style="margin:0 0 12px;font-size:18px;line-height:1.35;color:#7b1e24;font-weight:700;">
-                ${escapeHtml(title)}
-              </h2>
-              <div style="background-color:#faf8f5;border-left:4px solid #c58b2a;border-radius:6px;padding:16px 18px;margin:14px 0 22px;">
-                <p style="margin:0;font-size:14px;line-height:1.65;color:#334155;">
-                  ${escapeHtml(message)}
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #4f46e5;border-radius:12px;margin:14px 0 22px;">
+                <tr>
+                  <td style="padding:18px 20px;">
+                    <p style="margin:0 0 6px;font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#4f46e5;">
+                      Update Details
+                    </p>
+                    <p style="margin:0;font-size:14px;line-height:1.65;color:#334155;">
+                      ${safeMessage}
+                    </p>
+                  </td>
+                </tr>
+              </table>
+
+              <div style="text-align:center;margin:24px 0 14px;">
+                <a href="${safeCtaUrl}" target="_blank" rel="noopener noreferrer"
+                   style="display:inline-block;background-color:#4f46e5;color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:12px 26px;border-radius:10px;">
+                  ${safeCtaLabel}
+                </a>
+                <p style="margin:10px 0 0;font-size:12px;color:#64748b;word-break:break-all;">
+                  Portal URL: <a href="${safeCtaUrl}" style="color:#4f46e5;text-decoration:underline;">${safeCtaUrl}</a>
                 </p>
               </div>
-              <div style="text-align:center;margin:24px 0 12px;">
-                <a href="${escapeHtml(resolvedCta)}" target="_blank" rel="noopener noreferrer"
-                   style="display:inline-block;background-color:#7b1e24;color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:12px 26px;border-radius:8px;border:1px solid #5e151a;">
-                  ${escapeHtml(ctaLabel)}
-                </a>
-              </div>
+
               ${
                 secondaryUrl && secondaryLabel
-                  ? `<div style="text-align:center;margin:10px 0 0;">
+                  ? `<div style="text-align:center;margin:12px 0 0;padding-top:12px;border-top:1px solid #f1f5f9;">
                       <a href="${escapeHtml(secondaryUrl)}" target="_blank" rel="noopener noreferrer"
-                         style="display:inline-block;color:#7b1e24;text-decoration:underline;font-weight:600;font-size:13px;">
+                         style="display:inline-block;color:#4f46e5;text-decoration:underline;font-weight:600;font-size:13px;">
                         ${escapeHtml(secondaryLabel)}
                       </a>
                     </div>`
                   : ''
               }
-              <p style="margin:24px 0 0;font-size:13px;line-height:1.6;color:#475569;">
+
+              <p style="margin:22px 0 0;font-size:14px;line-height:1.6;color:#334155;">
                 Regards,<br />
                 <strong>College Administration</strong><br />
-                <span style="font-size:12px;color:#64748b;">${escapeHtml(collegeName)}</span>
+                <span style="font-size:12px;color:#64748b;">${safeCollegeName}</span>
               </p>
             </td>
           </tr>
           <tr>
-            <td style="background-color:#faf8f5;border-top:1px solid #e5ddd0;padding:14px 28px;text-align:center;font-size:11px;color:#64748b;">
-              ${escapeHtml(collegeAddress)} • Automated Institutional Notification
+            <td style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:14px 28px;text-align:center;font-size:11px;color:#64748b;">
+              ${safeCollegeAddress ? `${safeCollegeAddress} • ` : ''}Automated notification from Smart No-Dues Portal
             </td>
           </tr>
         </table>
@@ -532,4 +551,125 @@ export const buildInstitutionalNotificationEmailHtml = ({
   </table>
 </body>
 </html>`;
+};
+
+/**
+ * Builds a responsive HTML + plain-text OTP email matching the registration mail theme.
+ */
+export const buildOtpEmailContent = ({
+  recipientName = '',
+  otp,
+  purpose = 'FORGOT_PASSWORD',
+  expiryMinutes = 10,
+}) => {
+  const collegeName = env.collegeName || 'INDORE INSTITUTE OF SCIENCE AND TECHNOLOGY, INDORE';
+  const collegeCode = env.collegeCode ? ` (${env.collegeCode})` : '';
+  const collegeAddress = env.collegeAddress || 'Rau - Pithampur Rd, Rau, Indore, Madhya Pradesh';
+  const isHodReg = purpose === 'HOD_REGISTER';
+
+  const headline = isHodReg
+    ? 'Verify Your Email for HOD Registration'
+    : 'Password Reset Verification Code';
+  const intro = isHodReg
+    ? 'Use the one-time verification code below to verify your institutional email and complete your Head of Department (HOD) registration.'
+    : 'We received a request to reset the password for your Smart No-Dues Portal account. Enter the one-time verification code below to continue.';
+  const subject = isHodReg
+    ? 'Smart No-Dues Portal — HOD Registration Email OTP'
+    : 'Smart No-Dues Portal — Password Reset OTP';
+
+  const safeCollegeName = escapeHtml(`${collegeName}${collegeCode}`);
+  const safeCollegeAddress = escapeHtml(collegeAddress);
+  const safeOtp = escapeHtml(otp);
+
+  const textContent = [
+    recipientName ? `Dear ${recipientName},` : 'Hello,',
+    '',
+    intro,
+    '',
+    `Your One-Time Password (OTP): ${otp}`,
+    `Valid for: ${expiryMinutes} minutes`,
+    '',
+    'If you did not request this, please ignore this email.',
+    '',
+    'Regards,',
+    'College Administration',
+    `${collegeName}${collegeCode}`,
+  ].join('\n');
+
+  const htmlContent = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(subject)}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f1f5f9;padding:28px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 4px 16px rgba(15,23,42,0.06);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#1e1b4b 0%,#312e81 55%,#1d4ed8 100%);padding:26px 28px 22px;color:#ffffff;">
+              <p style="margin:0;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#c7d2fe;font-weight:700;">
+                EMAIL VERIFICATION • ${safeCollegeName}
+              </p>
+              <h1 style="margin:8px 0 0;font-size:21px;line-height:1.3;font-weight:700;color:#ffffff;">
+                ${escapeHtml(headline)}
+              </h1>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:28px;">
+              <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#0f172a;">
+                ${recipientName ? `Dear <strong>${escapeHtml(recipientName)}</strong>,` : 'Hello,'}
+              </p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#334155;">
+                ${escapeHtml(intro)}
+              </p>
+
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;margin:18px 0;">
+                <tr>
+                  <td align="center" style="padding:22px 20px;">
+                    <p style="margin:0 0 10px;font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#4f46e5;">
+                      One-Time Verification Code
+                    </p>
+                    <div style="display:inline-block;background-color:#eef2ff;border:1px solid #c7d2fe;color:#1e1b4b;padding:12px 28px;border-radius:10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:800;font-size:28px;letter-spacing:0.22em;">
+                      ${safeOtp}
+                    </div>
+                    <p style="margin:12px 0 0;font-size:12px;color:#64748b;">
+                      This code expires in <strong>${expiryMinutes} minutes</strong>.
+                    </p>
+                  </td>
+                </tr>
+              </table>
+
+              <div style="background-color:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:14px 16px;margin:20px 0;">
+                <p style="margin:0 0 4px;font-size:12px;font-weight:700;text-transform:uppercase;color:#92400e;">
+                  Security Notice
+                </p>
+                <p style="margin:0;font-size:13px;line-height:1.55;color:#78350f;">
+                  Never share this OTP with anyone. If you did not initiate this request, you can safely ignore this email.
+                </p>
+              </div>
+
+              <p style="margin:20px 0 0;font-size:14px;line-height:1.6;color:#334155;">
+                Regards,<br />
+                <strong>College Administration</strong><br />
+                <span style="font-size:12px;color:#64748b;">${safeCollegeName}</span>
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:14px 28px;text-align:center;font-size:11px;color:#64748b;">
+              ${safeCollegeAddress ? `${safeCollegeAddress} • ` : ''}Automated notification from Smart No-Dues Portal
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+  return { subject, textContent, htmlContent };
 };

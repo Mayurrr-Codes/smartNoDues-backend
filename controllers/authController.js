@@ -1,5 +1,6 @@
+import crypto from 'crypto';
 import { z } from 'zod';
-import { User, CoordinatorAssignment, Department } from '../models/index.js';
+import { User, CoordinatorAssignment, Department, EmailOtp } from '../models/index.js';
 import { ApiError } from '../utils/ApiError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import {
@@ -9,6 +10,8 @@ import {
   getCookieOptions,
 } from '../utils/jwt.js';
 import { validateStrongPassword } from '../utils/studentCredentials.js';
+import { sendEmailNotification } from '../services/emailService.js';
+import { buildOtpEmailContent } from '../services/brevo-email.service.js';
 
 export const loginSchema = z.object({
   email: z.string().email('Please provide a valid email address'),
@@ -26,7 +29,97 @@ export const registerHodSchema = z.object({
   password: z.string().min(6, 'Password must be at least 6 characters'),
   departmentId: z.string().min(1, 'Please select a department'),
   employeeId: z.string().trim().max(40).optional(),
+  otp: z.string().trim().optional(),
 });
+
+export const sendOtpSchema = z.object({
+  email: z.string().trim().email('Please provide a valid email address'),
+  name: z.string().trim().max(120).optional(),
+});
+
+export const verifyOtpSchema = z.object({
+  email: z.string().trim().email('Please provide a valid email address'),
+  otp: z.string().trim().regex(/^\d{6}$/, 'OTP must be a 6-digit code'),
+});
+
+export const resetPasswordSchema = z.object({
+  email: z.string().trim().email('Please provide a valid email address'),
+  otp: z.string().trim().regex(/^\d{6}$/, 'OTP must be a 6-digit code'),
+  newPassword: z.string().min(6, 'New password must be at least 6 characters'),
+});
+
+const OTP_EXPIRY_MINUTES = 10;
+const MAX_OTP_ATTEMPTS = 5;
+
+const hashOtp = (email, purpose, otp) =>
+  crypto
+    .createHash('sha256')
+    .update(`${email.toLowerCase().trim()}:${purpose}:${String(otp).trim()}`)
+    .digest('hex');
+
+const createAndSendOtp = async ({ email, purpose, recipientName = '' }) => {
+  const normalizedEmail = email.toLowerCase().trim();
+  const otp = String(crypto.randomInt(100000, 1000000));
+  const otpHash = hashOtp(normalizedEmail, purpose, otp);
+  const expiresAt = new Date(Date.now() + OTP_EXPIRY_MINUTES * 60 * 1000);
+
+  await EmailOtp.deleteMany({ email: normalizedEmail, purpose });
+  await EmailOtp.create({
+    email: normalizedEmail,
+    purpose,
+    otpHash,
+    expiresAt,
+  });
+
+  const { subject, textContent, htmlContent } = buildOtpEmailContent({
+    recipientName,
+    otp,
+    purpose,
+    expiryMinutes: OTP_EXPIRY_MINUTES,
+  });
+
+  const result = await sendEmailNotification({
+    to: normalizedEmail,
+    toName: recipientName || undefined,
+    subject,
+    text: textContent,
+    html: htmlContent,
+    tags: ['otp-verification', purpose.toLowerCase()],
+  });
+
+  if (result?.sent === false && !result?.skipped) {
+    throw new ApiError(502, 'Failed to send OTP email. Please check your email address and try again.');
+  }
+
+  return result;
+};
+
+const verifyStoredOtp = async ({ email, purpose, otp, markVerified = true }) => {
+  const normalizedEmail = email.toLowerCase().trim();
+  const record = await EmailOtp.findOne({ email: normalizedEmail, purpose }).sort({ createdAt: -1 });
+
+  if (!record || record.expiresAt < new Date()) {
+    throw new ApiError(400, 'OTP has expired or was not requested. Please request a new OTP.');
+  }
+
+  if (record.attempts >= MAX_OTP_ATTEMPTS) {
+    throw new ApiError(429, 'Too many invalid OTP attempts. Please request a new OTP.');
+  }
+
+  const candidateHash = hashOtp(normalizedEmail, purpose, otp);
+  if (record.otpHash !== candidateHash) {
+    record.attempts += 1;
+    await record.save();
+    throw new ApiError(400, 'Invalid OTP code. Please check and try again.');
+  }
+
+  if (markVerified && !record.verifiedAt) {
+    record.verifiedAt = new Date();
+    await record.save();
+  }
+
+  return record;
+};
 
 const buildUserResponse = async (userDoc) => {
   const userObj = userDoc.toObject ? userDoc.toObject() : { ...userDoc };
@@ -181,12 +274,28 @@ export const listDepartmentsPublic = asyncHandler(async (_req, res) => {
 });
 
 export const registerHod = asyncHandler(async (req, res) => {
-  const { name, email, password, departmentId, employeeId } = req.body;
+  const { name, email, password, departmentId, employeeId, otp } = req.body;
   const normalizedEmail = email.toLowerCase().trim();
 
   const existing = await User.findOne({ email: normalizedEmail }).lean();
   if (existing) {
     throw new ApiError(409, 'An account with this email already exists.');
+  }
+
+  const otpRecord = await EmailOtp.findOne({
+    email: normalizedEmail,
+    purpose: 'HOD_REGISTER',
+  }).sort({ createdAt: -1 });
+
+  if (!otpRecord || otpRecord.expiresAt < new Date()) {
+    throw new ApiError(400, 'Please verify your email with an OTP before registering as HOD.');
+  }
+
+  if (!otpRecord.verifiedAt) {
+    if (!otp || !/^\d{6}$/.test(String(otp).trim())) {
+      throw new ApiError(400, 'Please verify the 6-digit email OTP before completing registration.');
+    }
+    await verifyStoredOtp({ email: normalizedEmail, purpose: 'HOD_REGISTER', otp });
   }
 
   const department = await Department.findById(departmentId).lean();
@@ -204,6 +313,8 @@ export const registerHod = asyncHandler(async (req, res) => {
     mustChangePassword: false,
     isActive: true,
   });
+
+  await EmailOtp.deleteMany({ email: normalizedEmail, purpose: 'HOD_REGISTER' });
 
   const payload = { sub: String(hod._id), role: hod.role };
   const accessToken = signAccessToken(payload);
@@ -262,5 +373,92 @@ export const changePassword = asyncHandler(async (req, res) => {
     success: true,
     message: 'Password changed successfully.',
     user: userResponse,
+  });
+});
+
+export const sendHodRegisterOtp = asyncHandler(async (req, res) => {
+  const { email, name } = req.body;
+  const normalizedEmail = email.toLowerCase().trim();
+
+  const existing = await User.findOne({ email: normalizedEmail }).lean();
+  if (existing) {
+    throw new ApiError(409, 'An account with this email already exists.');
+  }
+
+  await createAndSendOtp({
+    email: normalizedEmail,
+    purpose: 'HOD_REGISTER',
+    recipientName: name?.trim() || '',
+  });
+
+  res.json({
+    success: true,
+    message: 'Verification OTP sent to your institutional email.',
+  });
+});
+
+export const verifyHodRegisterOtp = asyncHandler(async (req, res) => {
+  const { email, otp } = req.body;
+  await verifyStoredOtp({ email, purpose: 'HOD_REGISTER', otp, markVerified: true });
+
+  res.json({
+    success: true,
+    message: 'Email OTP verified. You can now complete HOD registration.',
+  });
+});
+
+export const sendForgotPasswordOtp = asyncHandler(async (req, res) => {
+  const { email } = req.body;
+  const normalizedEmail = email.toLowerCase().trim();
+
+  const user = await User.findOne({ email: normalizedEmail }).select('name isActive').lean();
+  if (!user || !user.isActive) {
+    throw new ApiError(404, 'No active account found with this email address.');
+  }
+
+  await createAndSendOtp({
+    email: normalizedEmail,
+    purpose: 'FORGOT_PASSWORD',
+    recipientName: user.name,
+  });
+
+  res.json({
+    success: true,
+    message: 'Password reset OTP sent to your registered email.',
+  });
+});
+
+export const verifyForgotPasswordOtp = asyncHandler(async (req, res) => {
+  const { email, otp } = req.body;
+  await verifyStoredOtp({ email, purpose: 'FORGOT_PASSWORD', otp, markVerified: true });
+
+  res.json({
+    success: true,
+    message: 'OTP verified. Please enter your new password.',
+  });
+});
+
+export const resetPasswordWithOtp = asyncHandler(async (req, res) => {
+  const { email, otp, newPassword } = req.body;
+  const normalizedEmail = email.toLowerCase().trim();
+
+  await verifyStoredOtp({ email: normalizedEmail, purpose: 'FORGOT_PASSWORD', otp, markVerified: true });
+
+  const user = await User.findOne({ email: normalizedEmail }).select('+password +refreshToken');
+  if (!user || !user.isActive) {
+    throw new ApiError(404, 'User account not found or inactive.');
+  }
+
+  user.password = newPassword;
+  user.mustChangePassword = false;
+  user.passwordChangedAt = new Date();
+  user.refreshToken = undefined;
+  await user.save();
+
+  await EmailOtp.deleteMany({ email: normalizedEmail, purpose: 'FORGOT_PASSWORD' });
+
+  res.json({
+    success: true,
+    message: 'Password reset successfully. You can now sign in with your new password.',
   });
 });

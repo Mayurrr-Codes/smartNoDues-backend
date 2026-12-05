@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import mongoose from 'mongoose';
 import PDFDocument from 'pdfkit';
 import {
   User,
@@ -52,9 +53,12 @@ export const hodVerifyCloseFormSchema = z.object({
   forceClose: z.boolean().optional(),
 });
 
+const getHodDepartmentId = (req) => req.user?.department?._id || req.user?.department;
+
 export const getDashboard = asyncHandler(async (req, res) => {
-  const { departmentId } = req.query;
-  const appFilter = departmentId ? { department: departmentId } : {};
+  const hodDeptId = getHodDepartmentId(req);
+  const hodDeptObjId = new mongoose.Types.ObjectId(String(hodDeptId));
+  const appFilter = { department: hodDeptObjId };
 
   const [
     totalStudents,
@@ -72,9 +76,9 @@ export const getDashboard = asyncHandler(async (req, res) => {
     departments,
     studentProgressApps,
   ] = await Promise.all([
-    User.countDocuments({ role: 'STUDENT', isActive: true }),
-    User.countDocuments({ role: 'TEACHER', isActive: true }),
-    CoordinatorAssignment.countDocuments({ status: 'ACTIVE' }),
+    User.countDocuments({ role: 'STUDENT', isActive: true, department: hodDeptId }),
+    User.countDocuments({ role: 'TEACHER', isActive: true, department: hodDeptId }),
+    CoordinatorAssignment.countDocuments({ status: 'ACTIVE', department: hodDeptId }),
     NoDuesApplication.countDocuments(appFilter),
     NoDuesApplication.countDocuments({ ...appFilter, status: 'APPROVED' }),
     NoDuesApplication.countDocuments({
@@ -85,6 +89,7 @@ export const getDashboard = asyncHandler(async (req, res) => {
     NoDuesApplication.countDocuments({ ...appFilter, status: 'ON_HOLD' }),
     NoDuesApplication.countDocuments({ ...appFilter, status: 'READY_FOR_HOD' }),
     NoDuesApplication.aggregate([
+      { $match: appFilter },
       {
         $group: {
           _id: '$department',
@@ -159,10 +164,15 @@ export const getDashboard = asyncHandler(async (req, res) => {
     ]),
     ApprovalLog.find()
       .sort({ createdAt: -1 })
-      .limit(12)
-      .populate('application', 'applicationNumber')
-      .lean(),
-    Department.find({ isActive: true }).sort({ name: 1 }).lean(),
+      .limit(20)
+      .populate({
+        path: 'application',
+        select: 'applicationNumber department',
+        match: { department: hodDeptId },
+      })
+      .lean()
+      .then((logs) => logs.filter((l) => l.application).slice(0, 12)),
+    Department.find({ _id: hodDeptId, isActive: true }).sort({ name: 1 }).lean(),
     NoDuesApplication.find(appFilter)
       .populate('student', 'name email enrollmentNumber semester')
       .populate('department', 'name code')
@@ -235,10 +245,9 @@ export const getDashboard = asyncHandler(async (req, res) => {
 });
 
 export const getTeachers = asyncHandler(async (req, res) => {
-  const { departmentId, search } = req.query;
-  const query = { role: 'TEACHER', isActive: true };
-
-  if (departmentId) query.department = departmentId;
+  const { search } = req.query;
+  const hodDeptId = getHodDepartmentId(req);
+  const query = { role: 'TEACHER', isActive: true, department: hodDeptId };
   if (search) {
     query.$or = [
       { name: { $regex: search, $options: 'i' } },
@@ -276,10 +285,14 @@ export const getTeachers = asyncHandler(async (req, res) => {
 
 export const assignCoordinator = asyncHandler(async (req, res) => {
   const { teacherId, departmentId, academicYear, semester, remarks } = req.body;
+  const hodDeptId = getHodDepartmentId(req);
+  if (departmentId && String(departmentId) !== String(hodDeptId)) {
+    throw new ApiError(403, 'You can only assign coordinators within your own department.');
+  }
 
   const [teacher, department] = await Promise.all([
     User.findById(teacherId),
-    Department.findById(departmentId),
+    Department.findById(hodDeptId),
   ]);
 
   if (!teacher || teacher.role !== 'TEACHER' || !teacher.isActive) {
@@ -375,9 +388,8 @@ export const assignCoordinator = asyncHandler(async (req, res) => {
 });
 
 export const getCoordinators = asyncHandler(async (req, res) => {
-  const { departmentId, academicYear, semester, status } = req.query;
-  const query = {};
-  if (departmentId) query.department = departmentId;
+  const { academicYear, semester, status } = req.query;
+  const query = { department: getHodDepartmentId(req) };
   if (academicYear) query.academicYear = academicYear;
   if (semester) query.semester = Number(semester);
   if (status) query.status = status;
@@ -511,7 +523,6 @@ export const removeCoordinator = asyncHandler(async (req, res) => {
 export const getApplications = asyncHandler(async (req, res) => {
   const {
     status,
-    departmentId,
     semester,
     academicYear,
     search,
@@ -520,8 +531,7 @@ export const getApplications = asyncHandler(async (req, res) => {
     scope = 'all',
   } = req.query;
 
-  const query = {};
-  if (departmentId) query.department = departmentId;
+  const query = { department: getHodDepartmentId(req) };
   if (semester) query.semester = Number(semester);
   if (academicYear) query.academicYear = academicYear;
 
@@ -896,9 +906,8 @@ export const rejectApplication = asyncHandler(async (req, res) => {
 });
 
 export const getReports = asyncHandler(async (req, res) => {
-  const { departmentId, semester, academicYear, status, format = 'json' } = req.query;
-  const query = {};
-  if (departmentId) query.department = departmentId;
+  const { semester, academicYear, status, format = 'json' } = req.query;
+  const query = { department: getHodDepartmentId(req) };
   if (semester) query.semester = Number(semester);
   if (academicYear) query.academicYear = academicYear;
   if (status && status !== 'ALL') {
@@ -1053,13 +1062,13 @@ export const getReports = asyncHandler(async (req, res) => {
 });
 
 export const getDepartmentsAndSubjects = asyncHandler(async (req, res) => {
-  const { departmentId, semester } = req.query;
-  const subQuery = { isActive: true };
-  if (departmentId) subQuery.department = departmentId;
+  const { semester } = req.query;
+  const hodDeptId = getHodDepartmentId(req);
+  const subQuery = { isActive: true, department: hodDeptId };
   if (semester) subQuery.semester = Number(semester);
 
   const [departments, subjects] = await Promise.all([
-    Department.find({ isActive: true }).sort({ name: 1 }).lean(),
+    Department.find({ _id: hodDeptId, isActive: true }).sort({ name: 1 }).lean(),
     Subject.find(subQuery).populate('defaultTeacher', 'name email').sort({ semester: 1, name: 1 }).lean(),
   ]);
 
@@ -1067,9 +1076,8 @@ export const getDepartmentsAndSubjects = asyncHandler(async (req, res) => {
 });
 
 export const getHodForms = asyncHandler(async (req, res) => {
-  const { departmentId, status } = req.query;
-  const query = { status: { $in: ['PUBLISHED', 'COMPLETED'] } };
-  if (departmentId) query.department = departmentId;
+  const { status } = req.query;
+  const query = { status: { $in: ['PUBLISHED', 'COMPLETED'] }, department: getHodDepartmentId(req) };
   if (status && status !== 'ALL') query.status = status;
 
   const forms = await NoDuesTemplate.find(query)

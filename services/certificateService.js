@@ -27,7 +27,7 @@ export const buildCertificatePdf = async (certificate, outputPath) => {
     const doc = new PDFDocument({
       size: 'A4',
       layout: 'landscape',
-      margin: 40,
+      margins: { top: 0, bottom: 0, left: 0, right: 0 },
     });
 
     const stream = fs.createWriteStream(outputPath);
@@ -203,9 +203,10 @@ export const buildCertificatePdf = async (certificate, outputPath) => {
       .fillColor('#64748b')
       .font('Helvetica')
       .fontSize(8.5)
-      .text(`Verify online: ${certificate.verificationUrl}`, 64, height - 46, {
+      .text(`Verify online: ${certificate.verificationUrl}`, 64, height - 42, {
         width: width - 128,
         align: 'center',
+        lineBreak: false,
       });
 
     doc.end();

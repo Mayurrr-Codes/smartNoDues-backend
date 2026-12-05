@@ -78,8 +78,8 @@ export const credentialActionSchema = z.object({
   message: 'Either registrationId or studentId is required.',
 });
 
-const resolveDepartment = async (departmentId, user) => {
-  const targetId = departmentId || user.department?._id || user.department;
+const resolveDepartment = async (_departmentId, user) => {
+  const targetId = user.department?._id || user.department;
   const dept = await Department.findById(targetId).lean();
   if (!dept) {
     throw new ApiError(404, 'Selected department not found.');
@@ -463,10 +463,10 @@ export const getRegistrationHistory = asyncHandler(async (req, res) => {
     limit = 15,
   } = req.query;
 
-  const filter = {};
+  const hodDeptId = req.user?.department?._id || req.user?.department;
+  const filter = { department: hodDeptId };
   if (emailStatus) filter.emailStatus = emailStatus;
   if (registrationType) filter.registrationType = registrationType;
-  if (departmentId) filter.department = departmentId;
 
   if (startDate || endDate) {
     filter.createdAt = {};

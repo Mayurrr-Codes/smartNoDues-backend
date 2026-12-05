@@ -8,9 +8,17 @@ import {
   updatePreferences,
   listDepartmentsPublic,
   registerHod,
+  sendHodRegisterOtp,
+  verifyHodRegisterOtp,
+  sendForgotPasswordOtp,
+  verifyForgotPasswordOtp,
+  resetPasswordWithOtp,
   changePassword,
   loginSchema,
   registerHodSchema,
+  sendOtpSchema,
+  verifyOtpSchema,
+  resetPasswordSchema,
   changePasswordSchema,
 } from '../controllers/authController.js';
 import { authenticate } from '../middleware/auth.js';
@@ -42,7 +50,12 @@ const refreshLimiter = rateLimit({
 });
 
 router.post('/login', loginLimiter, validateBody(loginSchema), login);
+router.post('/register-hod/send-otp', loginLimiter, validateBody(sendOtpSchema), sendHodRegisterOtp);
+router.post('/register-hod/verify-otp', loginLimiter, validateBody(verifyOtpSchema), verifyHodRegisterOtp);
 router.post('/register-hod', loginLimiter, validateBody(registerHodSchema), registerHod);
+router.post('/forgot-password/send-otp', loginLimiter, validateBody(sendOtpSchema), sendForgotPasswordOtp);
+router.post('/forgot-password/verify-otp', loginLimiter, validateBody(verifyOtpSchema), verifyForgotPasswordOtp);
+router.post('/forgot-password/reset', loginLimiter, validateBody(resetPasswordSchema), resetPasswordWithOtp);
 router.post('/refresh', refreshLimiter, refresh);
 router.post('/logout', logout);
 router.get('/me', authenticate, me);
